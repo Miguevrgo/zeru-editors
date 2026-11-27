@@ -31,6 +31,7 @@ impl Running {
 /// What a check found, as the compiler printed it.
 pub struct Report {
     pub root: PathBuf,
+    pub dir: PathBuf,
     pub generation: u64,
     pub errors: Vec<Value>,
 }
@@ -53,19 +54,21 @@ pub fn format(zeru: &Path, text: &str) -> Option<String> {
         .then_some(String::from_utf8(output.stdout).ok()?)
 }
 
-/// Check `file` with the compiler `zeru`, from the file's directory, and
-/// send the report as an event once the compiler is done.
+/// Check `file` with the compiler `zeru` by compiling `entry`, which is
+/// `file` or a file that imports it, from the entry's directory, and send
+/// the report as an event once the compiler is done.
 pub fn spawn(
     zeru: &Path,
     file: &Path,
+    entry: &Path,
     generation: u64,
     events: Sender<Event>,
 ) -> io::Result<Running> {
-    let dir = file.parent().unwrap_or(Path::new("/"));
+    let dir = entry.parent().unwrap_or(Path::new("/")).to_path_buf();
     let mut child = Command::new(zeru)
         .args(["check", "--json"])
-        .arg(file.file_name().unwrap_or_default())
-        .current_dir(dir)
+        .arg(entry.file_name().unwrap_or_default())
+        .current_dir(&dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -87,6 +90,7 @@ pub fn spawn(
         }
         let _ = events.send(Event::Checked(Report {
             root,
+            dir,
             generation,
             errors,
         }));

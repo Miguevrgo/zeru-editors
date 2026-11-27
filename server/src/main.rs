@@ -457,9 +457,38 @@ impl Server {
             old.kill();
         }
         self.generation += 1;
-        if let Ok(running) = check::spawn(zeru, path, self.generation, self.events.clone()) {
+        let entry = self.entry(path);
+        if let Ok(running) = check::spawn(zeru, path, &entry, self.generation, self.events.clone())
+        {
             self.running.insert(path.to_path_buf(), running);
         }
+    }
+
+    /// The file to compile to check `path`: itself, unless its imports resolve
+    /// from a folder above its own. Then a file of that folder that imports
+    /// it, as `main.zr` reaches `rivales/oro.zr`.
+    fn entry(&self, path: &Path) -> PathBuf {
+        let read = |file: &Path| self.read(file);
+        let module = parser::parse(&read(path).unwrap_or_default());
+        let dir = program::base(path, &module, read);
+        if Some(dir.as_path()) == path.parent() {
+            return path.to_path_buf();
+        }
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .filter(|file| file.extension().is_some_and(|ext| ext == "zr"))
+            .collect();
+        files.sort();
+        files
+            .into_iter()
+            .find(|file| {
+                Program::load(std::slice::from_ref(file), None, read)
+                    .find(path)
+                    .is_some()
+            })
+            .unwrap_or_else(|| path.to_path_buf())
     }
 
     /// Take in the errors of the latest check of a file, which then replace
@@ -474,7 +503,7 @@ impl Server {
             return;
         }
         self.running.remove(&report.root);
-        let dir = report.root.parent().unwrap_or(Path::new("/"));
+        let dir = report.dir.as_path();
         let found: Vec<(PathBuf, Diagnostic)> = report
             .errors
             .iter()

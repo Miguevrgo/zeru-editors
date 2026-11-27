@@ -118,9 +118,8 @@ impl Program {
             }
         }
         for root in roots {
-            let dir = root.parent().unwrap_or(Path::new("")).to_path_buf();
             if let Some(at) = program.add(root.clone(), &read, false) {
-                queue.push((at, dir));
+                queue.push((at, base(root, &program.files[at].module, &read)));
             }
         }
         while let Some((at, dir)) = queue.pop() {
@@ -609,6 +608,28 @@ impl Program {
 }
 
 /// Every module under `dir`, loaded so completion can offer to import them.
+/// The folder the imports of the module at `path` resolve against. The
+/// compiler resolves them from the folder of the file it compiles, so a
+/// module in a subfolder that imports a sibling of that file belongs to a
+/// folder above its own: the nearest one that holds every module it imports
+/// outside `std`.
+pub fn base(path: &Path, module: &Module, read: impl Fn(&Path) -> Option<String>) -> PathBuf {
+    let own = path.parent().unwrap_or(Path::new(""));
+    let local: Vec<_> = module
+        .imports
+        .iter()
+        .filter(|import| import.path.first().is_some_and(|first| first != "std"))
+        .collect();
+    own.ancestors()
+        .find(|dir| {
+            local
+                .iter()
+                .all(|import| read(&dir.join(import.path.join("/")).with_extension("zr")).is_some())
+        })
+        .unwrap_or(own)
+        .to_path_buf()
+}
+
 fn modules(dir: &Path) -> Vec<PathBuf> {
     let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
     entries
@@ -736,6 +757,26 @@ mod tests {
         );
         assert_eq!(program.occurrences(Def::Item(geo, 1)).len(), 4);
         assert_eq!(program.describe(Def::Local(main, 0)), "var p: Point");
+    }
+
+    #[test]
+    fn subfolder_modules_import_from_the_folder_above() {
+        let root = PathBuf::from("/p/rivales/oro.zr");
+        let read = |path: &Path| match path.to_str()? {
+            "/p/rivales/oro.zr" => Some("import juego::{Juego};\nfn f(j: Juego) {}".into()),
+            "/p/juego.zr" => Some("pub struct Juego { x: i32 }".into()),
+            _ => None,
+        };
+        let program = Program::load(std::slice::from_ref(&root), None, read);
+        let oro = program.find(&root).unwrap();
+        let juego = program.find(Path::new("/p/juego.zr")).unwrap();
+        let text = &program.files[oro].text;
+        assert_eq!(
+            program
+                .at(oro, text.rfind("Juego)").unwrap())
+                .map(|(_, d)| d),
+            Some(Def::Item(juego, 0))
+        );
     }
 
     const TYPED: &str = "enum Shape { Circle(f64), Rect(f64, f64) }
