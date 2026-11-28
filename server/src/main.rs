@@ -676,7 +676,7 @@ fn hints(program: &Program, file: usize) -> Vec<InlayHint> {
         {
             continue;
         }
-        for (param, &arg) in function.params.iter().zip(args) {
+        for (param, &(arg, _)) in function.params.iter().zip(args) {
             let name = param.split(':').next().unwrap_or_default();
             let name = name.trim().trim_start_matches("var ").trim();
             let written = text[arg..].trim_start_matches(['&', '*']);

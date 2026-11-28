@@ -105,14 +105,16 @@ pub enum UseKind {
 
 /// The value an expression ends in, when it is a name followed by calls,
 /// indexing, `?`/`!` or a struct literal's braces; or else the type its
-/// source spells, as a literal's or a cast's. `type_args` are the ones a
-/// first call writes, as `<Pos>` in `Vec.new<Pos>()`.
+/// source spells, as a literal's or a cast's, or the `parts` of a tuple.
+/// `type_args` are the ones a first call writes, as `<Pos>` in
+/// `Vec.new<Pos>()`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Chain {
     pub at: Option<usize>,
     pub ops: Vec<Op>,
     pub ty: Option<String>,
     pub type_args: Option<String>,
+    pub parts: Vec<Chain>,
 }
 
 impl Chain {
@@ -145,7 +147,7 @@ pub struct Module {
     pub locals: Vec<Local>,
     pub scopes: Vec<Scope>,
     pub uses: Vec<Use>,
-    pub calls: Vec<(usize, Vec<usize>)>,
+    pub calls: Vec<(usize, Vec<(usize, Chain)>)>,
     pub imports: Vec<Import>,
     pub errors: Vec<(Span, String)>,
 }
@@ -952,7 +954,7 @@ impl Parser<'_> {
             self.expect("=")?;
             let value = self.expression()?;
             let entry = &mut self.module.locals[local];
-            if entry.hint.is_none() && (value.at.is_some() || value.ty.is_some()) {
+            if entry.hint.is_none() && value != Chain::default() {
                 entry.hint = Some(Hint::Value(value));
             }
             self.expect(";")
@@ -1521,9 +1523,10 @@ impl Parser<'_> {
                 let mut args = Vec::new();
                 self.delimited(|p| {
                     p.list(")", |p| {
-                        args.push(p.span().start);
+                        let start = p.span().start;
                         p.elements = elements.clone();
-                        p.expression().map(drop)
+                        args.push((start, p.expression()?));
+                        Some(())
                     })
                 })?;
                 self.elements = None;
@@ -1587,8 +1590,15 @@ impl Parser<'_> {
                 p.expect(")")?;
                 return Some(first);
             }
-            p.list(")", |p| p.expression().map(drop))?;
-            Some(Chain::default())
+            let mut parts = vec![first];
+            p.list(")", |p| {
+                parts.push(p.expression()?);
+                Some(())
+            })?;
+            Some(Chain {
+                parts,
+                ..Default::default()
+            })
         })
     }
 

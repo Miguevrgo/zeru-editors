@@ -343,7 +343,17 @@ impl Program {
         }
         let mut ops = chain.ops.as_slice();
         let Some(at) = chain.at else {
-            return self.apply(Ty::Value(file, chain.ty.clone()?), ops);
+            if chain.parts.is_empty() {
+                return self.apply(Ty::Value(file, chain.ty.clone()?), ops);
+            }
+            let mut parts = Vec::new();
+            for part in &chain.parts {
+                let Ty::Value(_, ty) = self.type_of_in(file, part, depth + 1)? else {
+                    return None;
+                };
+                parts.push(ty);
+            }
+            return self.apply(Ty::Value(file, format!("({})", parts.join(", "))), ops);
         };
         if let Some(number) = self.limit(file, at, depth) {
             return self.apply(Ty::Value(file, number.to_string()), ops);
@@ -442,7 +452,58 @@ impl Program {
     /// walked by a `for`, or taken out of a payload by a pattern.
     pub fn local_type(&self, file: usize, local: usize, depth: usize) -> Option<Ty> {
         let hint = self.files[file].module.locals[local].hint.as_ref()?;
-        self.hint_type(file, hint, depth)
+        let ty = self.hint_type(file, hint, depth)?;
+        Some(self.first_use(file, local, &ty, depth).unwrap_or(ty))
+    }
+
+    /// For `var x = T.new()`, whose `ty` still names `T`'s own parameters:
+    /// `T` with what the first call on `x` that takes them as they are says,
+    /// as `x.push((1, p))` makes a `Vec<(i32, Pos)>`.
+    fn first_use(&self, file: usize, local: usize, ty: &Ty, depth: usize) -> Option<Ty> {
+        let Ty::Value(f, written) = ty else {
+            return None;
+        };
+        let (base, args) = generic(strip(written));
+        let (sf, owner) = self.struct_of(*f, written)?;
+        let params = &self.files[sf].module.items[owner].type_params;
+        if args.is_empty() || args != *params || depth > 16 {
+            return None;
+        }
+        let module = &self.files[file].module;
+        let declared = module.locals[local].span.end;
+        for (callee, given) in &module.calls {
+            let used = &module.uses[*callee];
+            let UseKind::Member { object, .. } = &used.kind else {
+                continue;
+            };
+            let on_local = used.span.start > declared
+                && object.ops.is_empty()
+                && object
+                    .at
+                    .and_then(|at| self.resolve_in(file, at, depth + 1))
+                    == Some(Def::Local(file, local));
+            let name = self.text(file, used.span);
+            let Some(Def::Item(mf, method)) = on_local
+                .then(|| self.member(sf, owner, name, true))
+                .flatten()
+            else {
+                continue;
+            };
+            let mut found: Vec<Option<String>> = vec![None; params.len()];
+            for (param, (_, arg)) in self.files[mf].module.items[method].params.iter().zip(given) {
+                let param = param.split_once(':').map_or("", |(_, ty)| ty.trim());
+                let Some(at) = params.iter().position(|p| p == param) else {
+                    continue;
+                };
+                if let Some(Ty::Value(_, arg)) = self.type_of_in(file, arg, depth + 8) {
+                    found[at].get_or_insert(arg);
+                }
+            }
+            if let Some(found) = found.into_iter().collect::<Option<Vec<_>>>() {
+                return Some(Ty::Value(file, format!("{base}<{}>", found.join(", "))));
+            }
+        }
+        None
     }
 
     fn hint_type(&self, file: usize, hint: &Hint, depth: usize) -> Option<Ty> {
@@ -793,7 +854,7 @@ mod tests {
 
     const TYPED: &str = "enum Shape { Circle(f64), Rect(f64, f64) }
 struct Point { x: i32, fn len(self) i32 { return self.x; } }
-struct Map<K, V> { keys: Vec<K>, fn new() Map<K, V> {} fn get(self, key: K) (&V)? { return None; } }
+struct Map<K, V> { keys: Vec<K>, fn new() Map<K, V> {} fn get(self, key: K) (&V)? { return None; } fn put(var self, key: K, value: V) {} }
 fn pick<T>(items: Vec<T>) T {}
 fn pair() (i32, (bool, u8)) { return (1, (true, 2)); }
 struct Other { fn len(self) i32 { return 0; } }
@@ -856,6 +917,13 @@ fn main() {
     var low = i64.MAX;
     var raw = `raw`;
     var big = 1e5;
+    var pair = (1, txt);
+    var open = Vec.new();
+    open.push((1, txt));
+    var top = open.pop().unwrap();
+    var later = Map.new();
+    later.get(1);
+    later.put(2, txt);
 }
 ";
 
@@ -918,6 +986,10 @@ fn main() {
             ("low", "var low: i64"),
             ("raw", "var raw: str"),
             ("big", "var big: f64"),
+            ("pair", "var pair: (i32, str)"),
+            ("open", "var open: Vec<(i32, str)>"),
+            ("top", "var top: (i32, str)"),
+            ("later", "var later: Map<i32, str>"),
         ] {
             assert_eq!(shown(name), expected);
         }
