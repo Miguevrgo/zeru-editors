@@ -344,7 +344,8 @@ impl Program {
         let mut ops = chain.ops.as_slice();
         let Some(at) = chain.at else {
             if chain.parts.is_empty() {
-                return self.apply(Ty::Value(file, chain.ty.clone()?), ops);
+                let ty = chain.ty.clone().filter(|ty| ty != "None")?;
+                return self.apply(Ty::Value(file, ty), ops);
             }
             let mut parts = Vec::new();
             for part in &chain.parts {
@@ -377,22 +378,35 @@ impl Program {
                     ItemKind::Field => self.on_receiver(f, i, item.ty.as_ref()?, receiver),
                     ItemKind::Fn | ItemKind::Method if called => {
                         ops = &ops[1..];
-                        let ty = item.ty.as_ref()?;
+                        let ty = self.on_receiver(f, i, item.ty.as_ref()?, receiver);
                         match &chain.type_args {
                             Some(args) => {
+                                let Ty::Value(_, written) = &ty else {
+                                    return None;
+                                };
                                 let items = &self.files[f].module.items;
                                 let owner = item.owner.map(|o| &items[o].type_params);
                                 let params = match owner {
                                     Some(params) if item.type_params.is_empty() => params,
                                     _ => &item.type_params,
                                 };
-                                Ty::Value(file, substitute(ty, params, &generic(args).1))
+                                Ty::Value(file, substitute(written, params, &generic(args).1))
                             }
-                            None => self.on_receiver(f, i, ty, receiver),
+                            None => self.args_given(file, at, f, i, ty, depth),
                         }
                     }
                     _ => return None,
                 }
+            }
+            None if called && self.text(file, self.files[file].module.uses[at].span) == "Some" => {
+                ops = &ops[1..];
+                let calls = &self.files[file].module.calls;
+                let (_, given) = calls.iter().find(|(c, _)| *c == at)?;
+                let Ty::Value(f, inner) = self.type_of_in(file, &given.first()?.1, depth + 1)?
+                else {
+                    return None;
+                };
+                Ty::Value(f, format!("{inner}?"))
             }
             Some(Def::Module(_)) | None => return None,
         };
@@ -420,12 +434,20 @@ impl Program {
     }
 
     /// `ty` after indexing, unwrapping, taking references and dereferencing.
+    /// A reference to a slice just taken is that slice, `&var` making it
+    /// mutable.
     fn apply(&self, mut ty: Ty, ops: &[Op]) -> Option<Ty> {
-        for op in ops {
+        for (at, op) in ops.iter().enumerate() {
             let Ty::Value(f, written) = ty else {
                 return None;
             };
+            let sliced = at > 0 && ops[at - 1] == Op::Slice;
             let written = match op {
+                Op::Ref if sliced => written,
+                Op::RefVar if sliced => format!("&var {}", written.strip_prefix('&')?),
+                Op::List => format!("Vec<{written}>"),
+                Op::Optional if written.ends_with('?') => written,
+                Op::Optional => format!("{written}?"),
                 Op::Index => element(&written)?,
                 Op::Part(at) => part(&written, *at)?,
                 Op::Slice => match strip(&written) {
@@ -446,6 +468,119 @@ impl Program {
             ty = Ty::Value(f, written);
         }
         Some(ty)
+    }
+
+    /// The type `base<..>` a plain function called at `callee` with `given`
+    /// takes `local` as, by itself or by reference, as `Vec<i64>` from
+    /// `fn total(v: &Vec<i64>)`.
+    fn passed(
+        &self,
+        file: usize,
+        local: usize,
+        callee: usize,
+        given: &[(usize, Chain)],
+        base: &str,
+        depth: usize,
+    ) -> Option<Ty> {
+        let Some(Def::Item(f, at)) = self.resolve_in(file, callee, depth + 1) else {
+            return None;
+        };
+        let function = &self.files[f].module.items[at];
+        if !function.type_params.is_empty() {
+            return None;
+        }
+        function
+            .params
+            .iter()
+            .zip(given)
+            .find_map(|(param, (_, arg))| {
+                let plain = arg.ops.iter().all(|op| matches!(op, Op::Ref | Op::RefVar));
+                let named = arg.at.and_then(|at| self.resolve_in(file, at, depth + 1));
+                let param = strip(param.split_once(':')?.1);
+                (plain && named == Some(Def::Local(file, local)) && generic(param).0 == base)
+                    .then(|| Ty::Value(f, param.to_string()))
+            })
+    }
+
+    /// What the arguments `given` for parameters written as `written` say
+    /// each type parameter in `params` is; those passed as numbers written
+    /// out count last, since they take the type of the others.
+    fn bound(
+        &self,
+        file: usize,
+        params: &[String],
+        written: &[String],
+        given: &[(usize, Chain)],
+        depth: usize,
+    ) -> Vec<Option<String>> {
+        let mut found = vec![None; params.len()];
+        let number = |c: &Chain| c.at.is_none() && matches!(c.ty.as_deref(), Some("i32" | "f64"));
+        for numbers in [false, true] {
+            for (param, (_, arg)) in written.iter().zip(given) {
+                let param = param.split_once(':').map_or("", |(_, ty)| ty);
+                if let (false, Some(returned)) = (numbers, closure_result(param))
+                    && arg.ops.last() == Some(&Op::Closure)
+                {
+                    let mut result = arg.clone();
+                    result.ops.pop();
+                    if let Some(Ty::Value(_, ty)) = self.type_of_in(file, &result, depth + 1) {
+                        bind(returned, &ty, params, &mut found);
+                    }
+                    continue;
+                }
+                if number(arg) == numbers
+                    && let Some(Ty::Value(_, arg)) = self.type_of_in(file, arg, depth + 1)
+                {
+                    bind(param, &arg, params, &mut found);
+                }
+            }
+        }
+        found
+    }
+
+    /// `ty`, what the call `callee` to the generic function `item` of `f`
+    /// gives, with its type parameters replaced by the types of the
+    /// arguments passed for them as they are, as `T` in `id(3)` is `i32`.
+    /// `parse()` reads an `i32` when nothing says otherwise.
+    fn args_given(
+        &self,
+        file: usize,
+        callee: usize,
+        f: usize,
+        item: usize,
+        ty: Ty,
+        depth: usize,
+    ) -> Ty {
+        let function = &self.files[f].module.items[item];
+        let Ty::Value(tf, written) = &ty else {
+            return ty;
+        };
+        if function.type_params.is_empty() {
+            return ty;
+        }
+        let module = &self.files[file].module;
+        let given = module
+            .calls
+            .iter()
+            .find(|(c, _)| *c == callee)
+            .map(|(_, given)| given);
+        let params = &function.type_params;
+        let given = given.map_or(&[][..], |given| given);
+        let mut found = self.bound(file, params, &function.params, given, depth);
+        if function.name == "parse" {
+            found[0].get_or_insert_with(|| "i32".to_string());
+        }
+        let found: Vec<String> = found
+            .into_iter()
+            .zip(params)
+            .map(|(found, param)| found.unwrap_or_else(|| param.clone()))
+            .collect();
+        let args: Vec<&str> = found.iter().map(String::as_str).collect();
+        let substituted = substitute(written, &function.type_params, &args);
+        match substituted == *written {
+            true => ty,
+            false => Ty::Value(*tf, substituted),
+        }
     }
 
     /// The type a local is given by the source: written, initialized from,
@@ -473,11 +608,16 @@ impl Program {
         let declared = module.locals[local].span.end;
         for (callee, given) in &module.calls {
             let used = &module.uses[*callee];
+            if used.span.start <= declared {
+                continue;
+            }
             let UseKind::Member { object, .. } = &used.kind else {
+                if let Some(ty) = self.passed(file, local, *callee, given, base, depth) {
+                    return Some(ty);
+                }
                 continue;
             };
-            let on_local = used.span.start > declared
-                && object.ops.is_empty()
+            let on_local = object.ops.is_empty()
                 && object
                     .at
                     .and_then(|at| self.resolve_in(file, at, depth + 1))
@@ -489,16 +629,8 @@ impl Program {
             else {
                 continue;
             };
-            let mut found: Vec<Option<String>> = vec![None; params.len()];
-            for (param, (_, arg)) in self.files[mf].module.items[method].params.iter().zip(given) {
-                let param = param.split_once(':').map_or("", |(_, ty)| ty.trim());
-                let Some(at) = params.iter().position(|p| p == param) else {
-                    continue;
-                };
-                if let Some(Ty::Value(_, arg)) = self.type_of_in(file, arg, depth + 8) {
-                    found[at].get_or_insert(arg);
-                }
-            }
+            let written = &self.files[mf].module.items[method].params;
+            let found = self.bound(file, params, written, given, depth + 8);
             if let Some(found) = found.into_iter().collect::<Option<Vec<_>>>() {
                 return Some(Ty::Value(file, format!("{base}<{}>", found.join(", "))));
             }
@@ -756,6 +888,62 @@ pub fn generic(ty: &str) -> (&str, Vec<&str>) {
     (base.trim(), args)
 }
 
+/// What a function type `fn(..) R` returns, `R`.
+fn closure_result(ty: &str) -> Option<&str> {
+    let rest = ty.trim().strip_prefix("fn(")?;
+    let mut depth = 1;
+    for (at, c) in rest.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 1 => return Some(rest[at + 1..].trim()),
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The shape of a type and the types inside it: `Vec` and `[i32]` for
+/// `Vec<i32>`, `()` and its parts for a tuple, `[]`, `?` and `!` for a
+/// slice, an optional and a result.
+fn shape(ty: &str) -> (&str, Vec<String>) {
+    let ty = strip(ty);
+    if let Some(inner) = ty.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+        return ("[]", vec![inner.to_string()]);
+    }
+    if let Some(inner) = ty.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+        let listed = format!("_<{inner}>");
+        return (
+            "()",
+            generic(&listed).1.iter().map(|p| p.to_string()).collect(),
+        );
+    }
+    for wrapper in ["?", "!"] {
+        if let Some(inner) = ty.strip_suffix(wrapper) {
+            return (wrapper, vec![inner.to_string()]);
+        }
+    }
+    let (base, args) = generic(ty);
+    (base, args.iter().map(|arg| arg.to_string()).collect())
+}
+
+/// Bind each type parameter in `params` that `param`, a written type,
+/// holds to what `arg` has in its place, as `T` to `i32` for `(T, T)` and
+/// `(i32, i32)`. One bound already keeps what it has.
+fn bind(param: &str, arg: &str, params: &[String], found: &mut [Option<String>]) {
+    let (param, arg) = (strip(param), strip(arg));
+    if let Some(at) = params.iter().position(|p| p == param) {
+        found[at].get_or_insert_with(|| arg.to_string());
+        return;
+    }
+    let ((pb, inner), (ab, given)) = (shape(param), shape(arg));
+    if pb == ab && inner.len() == given.len() {
+        for (param, arg) in inner.iter().zip(&given) {
+            bind(param, arg, params, found);
+        }
+    }
+}
+
 /// Part `at` of a tuple type, as `str` is part 1 of `(i32, str)`.
 pub fn part(ty: &str, at: usize) -> Option<String> {
     let inner = strip(ty).strip_prefix('(')?.strip_suffix(')')?;
@@ -854,9 +1042,12 @@ mod tests {
 
     const TYPED: &str = "enum Shape { Circle(f64), Rect(f64, f64) }
 struct Point { x: i32, fn len(self) i32 { return self.x; } }
-struct Map<K, V> { keys: Vec<K>, fn new() Map<K, V> {} fn get(self, key: K) (&V)? { return None; } fn put(var self, key: K, value: V) {} }
+struct Map<K, V> { keys: Vec<K>, fn new() Map<K, V> {} fn get(self, key: K) (&V)? { return None; } fn put(var self, key: K, value: V) {} fn wider<U>(self, u: U) (K, U) {} }
 fn pick<T>(items: Vec<T>) T {}
 fn pair() (i32, (bool, u8)) { return (1, (true, 2)); }
+fn swap<T>(twin: (T, T)) (T, T) {}
+fn either<T>(lhs: T, rhs: T) T {}
+fn takes(given_list: &Vec<i64>) {}
 struct Other { fn len(self) i32 { return 0; } }
 fn find(points: &var Vec<Point>) Point? { return None; }
 fn main() {
@@ -924,6 +1115,18 @@ fn main() {
     var later = Map.new();
     later.get(1);
     later.put(2, txt);
+    var swapped = swap((txt, txt));
+    var adopted = either(1 + 1, wide);
+    var some = Some(txt);
+    var maybe = if ok { None } else { n };
+    var branch = if ok { 5 } else { byte };
+    var window = &var nums[0..1];
+    var copies = Vec[txt; 3];
+    var xs = points.map(fn(p) p.x);
+    var pairing = built.wider<u8>(1);
+    var passed = Vec.new();
+    takes(&passed);
+    const unit: != Ok();
 }
 ";
 
@@ -990,6 +1193,16 @@ fn main() {
             ("open", "var open: Vec<(i32, str)>"),
             ("top", "var top: (i32, str)"),
             ("later", "var later: Map<i32, str>"),
+            ("swapped", "var swapped: (str, str)"),
+            ("adopted", "var adopted: i64"),
+            ("some", "var some: str?"),
+            ("maybe", "var maybe: i32?"),
+            ("branch", "var branch: u8"),
+            ("window", "var window: &var [i64]"),
+            ("copies", "var copies: Vec<str>"),
+            ("xs", "var xs: Vec<i32>"),
+            ("pairing", "var pairing: (i64, u8)"),
+            ("passed", "var passed: Vec<i64>"),
         ] {
             assert_eq!(shown(name), expected);
         }

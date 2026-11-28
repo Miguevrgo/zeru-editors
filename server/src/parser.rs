@@ -137,6 +137,9 @@ pub enum Op {
     Ref,
     RefVar,
     Deref,
+    Optional,
+    List,
+    Closure,
 }
 
 #[derive(Debug, Default)]
@@ -967,8 +970,11 @@ impl Parser<'_> {
     }
 
     /// The type of a `var` or `const`, whose `!` the lexer may have joined to
-    /// the `=` after it, as in `i32!= 3`.
+    /// the `=` after it, as in `i32!= 3` or `x: != Ok()`.
     fn annotation(&mut self) -> Option<String> {
+        if self.at("!=") {
+            self.split(1);
+        }
         let start = self.span().start;
         self.ty()?;
         if self.at("!=") && self.span().start == self.prev_end() {
@@ -1258,7 +1264,8 @@ impl Parser<'_> {
     }
 
     /// `if c { a } else { b }` giving a value, of the type of its first
-    /// branch that gives one.
+    /// branch that gives one other than a number written out, which takes
+    /// the type of the others; a `None` branch makes it optional.
     fn if_value(&mut self) -> Option<Chain> {
         self.bump();
         self.condition()?;
@@ -1268,10 +1275,22 @@ impl Parser<'_> {
             true => self.if_value()?,
             false => self.value_branch()?,
         };
-        Some(match first == Chain::default() {
-            true => second,
-            false => first,
-        })
+        let none = Chain::typed("None");
+        let optional = first == none || second == none;
+        let number = |c: &Chain| c.at.is_none() && matches!(c.ty.as_deref(), Some("i32" | "f64"));
+        let given = [first, second]
+            .into_iter()
+            .filter(|c| *c != Chain::default() && *c != none);
+        let Some(mut picked) = given.reduce(|a, b| match number(&a) && !number(&b) {
+            true => b,
+            false => a,
+        }) else {
+            return Some(Chain::default());
+        };
+        if optional {
+            picked.ops.push(Op::Optional);
+        }
+        Some(picked)
     }
 
     /// One branch of an `if` giving a value: `{ value }`, or a block that
@@ -1327,7 +1346,7 @@ impl Parser<'_> {
             }
             "None" => {
                 self.bump();
-                Some(Chain::default())
+                Some(Chain::typed("None"))
             }
             "self" => {
                 let at = self.add_use(self.span(), UseKind::Name);
@@ -1371,6 +1390,7 @@ impl Parser<'_> {
     fn closure(&mut self) -> Option<Chain> {
         let start = self.span().start;
         let elements = self.elements.take();
+        let mut result = Chain::default();
         self.bump();
         self.scoped(start, |p| {
             p.expect("(")?;
@@ -1387,14 +1407,15 @@ impl Parser<'_> {
                 Some(())
             })?;
             if !p.at("{") && p.returns_before_block() {
-                p.ty()?;
+                result = Chain::typed(&p.ty()?);
             }
             match p.at("{") {
                 true => p.block(),
-                false => p.expression().map(drop),
+                false => p.expression().map(|body| result = body),
             }
         })?;
-        Some(Chain::default())
+        result.ops.push(Op::Closure);
+        Some(result)
     }
 
     /// Whether the tokens next read as a type followed by `{`, the return
@@ -1428,11 +1449,10 @@ impl Parser<'_> {
         if self.name(self.module.uses[last].span) == "Vec" && self.at("[") {
             self.bump();
             let first = self.delimited(Self::array)?;
-            let element = first.and_then(|chain| chain.ty);
-            return Some(Chain::typed(&format!(
-                "Vec<{}>",
-                element.as_deref().unwrap_or("_")
-            )));
+            return Some(first.map_or_else(Chain::default, |mut chain| {
+                chain.ops.push(Op::List);
+                chain
+            }));
         }
         if !self.no_struct && self.at("{") {
             self.bump();
