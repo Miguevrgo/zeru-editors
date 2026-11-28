@@ -404,6 +404,13 @@ impl Program {
                     _ => return None,
                 }
             }
+            None if called && self.text(file, self.files[file].module.uses[at].span) == "copy" => {
+                ops = &ops[1..];
+                let Some(Ty::Value(f, ty)) = receiver else {
+                    return None;
+                };
+                Ty::Value(f, strip(&ty).to_string())
+            }
             None if called && self.text(file, self.files[file].module.uses[at].span) == "Some" => {
                 ops = &ops[1..];
                 let calls = &self.files[file].module.calls;
@@ -1135,6 +1142,7 @@ fn main() {
     var plus = 1 + byte;
     var matched = match n { 0 => None, default => n };
     var mask = (1 << n) - wide;
+    var copied = a.copy();
 }
 ";
 
@@ -1215,6 +1223,7 @@ fn main() {
             ("plus", "var plus: u8"),
             ("matched", "var matched: i32?"),
             ("mask", "var mask: i64"),
+            ("copied", "var copied: Point"),
         ] {
             assert_eq!(shown(name), expected);
         }
