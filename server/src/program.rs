@@ -374,6 +374,12 @@ impl Program {
                         Ty::Value(f, item.name.clone())
                     }
                     ItemKind::Struct | ItemKind::Enum => Ty::Static(f, i),
+                    ItemKind::Variant => {
+                        if called {
+                            ops = &ops[1..];
+                        }
+                        Ty::Value(f, self.files[f].module.items[item.owner?].name.clone())
+                    }
                     ItemKind::Const => Ty::Value(f, item.ty.clone()?),
                     ItemKind::Field => self.on_receiver(f, i, item.ty.as_ref()?, receiver),
                     ItemKind::Fn | ItemKind::Method if called => {
@@ -514,7 +520,6 @@ impl Program {
         depth: usize,
     ) -> Vec<Option<String>> {
         let mut found = vec![None; params.len()];
-        let number = |c: &Chain| c.at.is_none() && matches!(c.ty.as_deref(), Some("i32" | "f64"));
         for numbers in [false, true] {
             for (param, (_, arg)) in written.iter().zip(given) {
                 let param = param.split_once(':').map_or("", |(_, ty)| ty);
@@ -528,7 +533,7 @@ impl Program {
                     }
                     continue;
                 }
-                if number(arg) == numbers
+                if arg.is_number() == numbers
                     && let Some(Ty::Value(_, arg)) = self.type_of_in(file, arg, depth + 1)
                 {
                     bind(param, &arg, params, &mut found);
@@ -1127,6 +1132,9 @@ fn main() {
     var passed = Vec.new();
     takes(&passed);
     const unit: != Ok();
+    var plus = 1 + byte;
+    var matched = match n { 0 => None, default => n };
+    var mask = (1 << n) - wide;
 }
 ";
 
@@ -1203,6 +1211,10 @@ fn main() {
             ("xs", "var xs: Vec<i32>"),
             ("pairing", "var pairing: (i64, u8)"),
             ("passed", "var passed: Vec<i64>"),
+            ("s", "var s: Shape"),
+            ("plus", "var plus: u8"),
+            ("matched", "var matched: i32?"),
+            ("mask", "var mask: i64"),
         ] {
             assert_eq!(shown(name), expected);
         }

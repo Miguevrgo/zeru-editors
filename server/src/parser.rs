@@ -107,7 +107,8 @@ pub enum UseKind {
 /// indexing, `?`/`!` or a struct literal's braces; or else the type its
 /// source spells, as a literal's or a cast's, or the `parts` of a tuple.
 /// `type_args` are the ones a first call writes, as `<Pos>` in
-/// `Vec.new<Pos>()`.
+/// `Vec.new<Pos>()`; `number` marks a number written out, which takes the
+/// type of what it meets.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Chain {
     pub at: Option<usize>,
@@ -115,9 +116,36 @@ pub struct Chain {
     pub ty: Option<String>,
     pub type_args: Option<String>,
     pub parts: Vec<Chain>,
+    pub number: bool,
 }
 
 impl Chain {
+    /// The value of several branches, as an `if`'s or a `match`'s: the
+    /// first that gives a type other than a number written out, a `None`
+    /// among them making it optional.
+    fn joined(branches: Vec<Chain>) -> Chain {
+        let none = Chain::typed("None");
+        let optional = branches.contains(&none);
+        let given = branches
+            .into_iter()
+            .filter(|c| *c != Chain::default() && *c != none);
+        let Some(mut picked) = given.reduce(|a, b| match a.is_number() && !b.number {
+            true => b,
+            false => a,
+        }) else {
+            return Chain::default();
+        };
+        if optional {
+            picked.ops.push(Op::Optional);
+        }
+        picked
+    }
+
+    /// Whether this is just a number written out.
+    pub fn is_number(&self) -> bool {
+        self.number && self.ops.is_empty()
+    }
+
     fn typed(ty: &str) -> Self {
         Chain {
             ty: Some(ty.to_string()),
@@ -1041,7 +1069,7 @@ impl Parser<'_> {
             let hint = match p.eat("..") || p.eat("..=") {
                 true => {
                     let end = p.condition()?;
-                    match walked == Chain::typed("i32") {
+                    match walked.is_number() {
                         true => Hint::Value(end),
                         false => Hint::Value(walked),
                     }
@@ -1275,22 +1303,7 @@ impl Parser<'_> {
             true => self.if_value()?,
             false => self.value_branch()?,
         };
-        let none = Chain::typed("None");
-        let optional = first == none || second == none;
-        let number = |c: &Chain| c.at.is_none() && matches!(c.ty.as_deref(), Some("i32" | "f64"));
-        let given = [first, second]
-            .into_iter()
-            .filter(|c| *c != Chain::default() && *c != none);
-        let Some(mut picked) = given.reduce(|a, b| match number(&a) && !number(&b) {
-            true => b,
-            false => a,
-        }) else {
-            return Some(Chain::default());
-        };
-        if optional {
-            picked.ops.push(Op::Optional);
-        }
-        Some(picked)
+        Some(Chain::joined(vec![first, second]))
     }
 
     /// One branch of an `if` giving a value: `{ value }`, or a block that
@@ -1328,13 +1341,19 @@ impl Parser<'_> {
     fn operand(&mut self) -> Option<Chain> {
         match self.kind() {
             Kind::Int | Kind::Float | Kind::Str => {
-                let ty = match self.kind() {
-                    Kind::Float => "f64",
-                    Kind::Str if self.text[self.span().start..].starts_with(['"', '`']) => "str",
-                    _ => "i32",
+                let (ty, number) = match self.kind() {
+                    Kind::Float => ("f64", true),
+                    Kind::Str if self.text[self.span().start..].starts_with(['"', '`']) => {
+                        ("str", false)
+                    }
+                    Kind::Str => ("i32", false),
+                    _ => ("i32", true),
                 };
                 self.bump();
-                return Some(Chain::typed(ty));
+                return Some(Chain {
+                    number,
+                    ..Chain::typed(ty)
+                });
             }
             Kind::Ident => return self.path_or_literal(),
             _ => {}
@@ -1592,7 +1611,9 @@ impl Parser<'_> {
                     Prec::LogicalOr | Prec::LogicalAnd | Prec::Equals | Prec::LessGreater => {
                         Chain::typed("bool")
                     }
+                    _ if matches!(op.as_str(), "<<" | ">>") => left,
                     _ if left.at.is_none() && right.at.is_some() => right,
+                    _ if left.is_number() && !right.number => right,
                     _ => left,
                 })
             }
@@ -1642,6 +1663,7 @@ impl Parser<'_> {
         self.bump();
         let subject = self.condition()?;
         self.expect("{")?;
+        let mut arms = Vec::new();
         while !self.at("}") && !self.eof() {
             let start = self.span().start;
             self.scoped(start, |p| {
@@ -1666,7 +1688,7 @@ impl Parser<'_> {
                 let block = p.at("{");
                 match block {
                     true => p.block()?,
-                    false => p.expression().map(drop)?,
+                    false => arms.push(p.expression()?),
                 }
                 match block || p.at("}") {
                     true => {
@@ -1678,7 +1700,7 @@ impl Parser<'_> {
             })?;
         }
         self.expect("}")?;
-        Some(Chain::default())
+        Some(Chain::joined(arms))
     }
 
     /// Alternatives separated by `|`, matched against `subject`. Inside a
