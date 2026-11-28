@@ -763,33 +763,10 @@ fn main() {
     area(*&w, h);
 }
 ";
-        let labels = labels(source);
-        assert_eq!(labels, ["w:", ": i32", ": i32"]);
-    }
-
-    #[test]
-    fn slice_methods_have_their_type() {
-        let source = "fn main() {\n    var v: Vec<i64> = [1];\n    var part = v[..];\n    var total = part.sum();\n}\n";
-        let labels = labels(source);
-        assert_eq!(labels, [": &[i64]", ": i64"]);
-    }
-
-    #[test]
-    fn parentheses_around_one_name_only_group_it() {
-        let source = "fn pair() (i32, (bool, u8)) { return (1, (true, 2)); }\nfn main() {\n    var (n, ((flag), _)) = pair();\n}\n";
-        let labels = labels(source);
-        assert_eq!(labels, [": i32", ": bool"]);
-    }
-
-    #[test]
-    fn an_if_giving_a_value_has_its_type() {
-        let source =
-            "fn main() {\n    var sign = if 1 < 2 { -1 } else if 2 < 3 { 0 } else { 1 };\n}\n";
         let root = PathBuf::from("/p/main.zr");
         let read = |_: &Path| Some(source.to_string());
         let program = Program::load(std::slice::from_ref(&root), None, read);
         let main = program.find(&root).unwrap();
-        assert!(program.files[main].module.errors.is_empty());
         let labels: Vec<String> = hints(&program, main)
             .into_iter()
             .map(|hint| match hint.label {
@@ -797,72 +774,6 @@ fn main() {
                 _ => String::new(),
             })
             .collect();
-        assert_eq!(labels, [": i32"]);
-    }
-
-    #[test]
-    fn a_range_counts_in_the_type_of_its_bounds() {
-        let source = "fn main() {\n    var v: Vec<u8> = Vec.new();\n    var _ = v.len();\n    for i in 0..v.len() {}\n    for j in 0..3 {}\n    for _ in 0..3 {}\n}\n";
-        let labels = labels(source);
-        assert_eq!(labels, [": usize", ": i32"]);
-    }
-
-    #[test]
-    fn number_limits_have_their_type() {
-        let source = "fn main() {\n    var low = i64.MAX;\n    var high = f32.MIN;\n}\n";
-        let labels = labels(source);
-        assert_eq!(labels, [": i64", ": f32"]);
-    }
-
-    #[test]
-    fn tuple_names_take_their_part_type() {
-        let source = "fn pair() (i32, (bool, str)) { return (1, (true, \"a\")); }
-fn main() {
-    var (n, (flag, _)) = pair();
-    var xs: Vec<(u8, f64)> = Vec.new();
-    for (byte, weight) in xs {}
-    var ys: Vec<i64> = Vec.new();
-    for (x, y) in zip(xs, ys) {}
-}
-";
-        let labels = labels(source);
-        assert_eq!(
-            labels,
-            [": i32", ": bool", ": u8", ": f64", ": (u8, f64)", ": i64"]
-        );
-    }
-
-    #[test]
-    fn tuple_parts_have_their_type() {
-        let source = "fn main() {
-    var slopes: Array<(usize, u8), 2> = [(1, 1), (3, 1)];
-    var a = slopes[0].1;
-    var t: (f64, (bool, u8)) = (1.5, (true, 2));
-    var b = t.1.0;
-}
-";
-        let labels = labels(source);
-        assert_eq!(labels, [": u8", ": bool"]);
-    }
-
-    #[test]
-    fn raw_strings_and_exponents_have_their_type() {
-        let labels = labels("fn main() {\n    var r = `raw`;\n    var e = 1e5;\n}\n");
-        assert_eq!(labels, [": str", ": f64"]);
-    }
-
-    /// The inlay hints of the one file `source`, as their labels.
-    fn labels(source: &str) -> Vec<String> {
-        let root = PathBuf::from("/p/main.zr");
-        let read = |_: &Path| Some(source.to_string());
-        let program = Program::load(std::slice::from_ref(&root), None, read);
-        let main = program.find(&root).unwrap();
-        hints(&program, main)
-            .into_iter()
-            .map(|hint| match hint.label {
-                InlayHintLabel::String(label) => label,
-                _ => String::new(),
-            })
-            .collect()
+        assert_eq!(labels, ["w:", ": i32", ": i32"]);
     }
 }

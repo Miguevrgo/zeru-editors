@@ -499,16 +499,29 @@ fn main() {
 }
 ";
 
-    #[test]
-    fn docs_signatures_and_snippets() {
+    /// The program of `source` as `/p/main.zr` with the installed std, and its file.
+    fn load(source: &str) -> (Program, usize) {
         let std = crate::check::find_std(crate::check::find_zeru(None).as_deref());
         let root = PathBuf::from("/p/main.zr");
         let read = |path: &Path| match path == root {
-            true => Some(SOURCE.to_string()),
+            true => Some(source.to_string()),
             false => std::fs::read_to_string(path).ok(),
         };
         let program = Program::load(std::slice::from_ref(&root), std.as_deref(), read);
         let main = program.find(&root).unwrap();
+        (program, main)
+    }
+
+    /// The completions of `source` right after the first `needle`.
+    fn complete(source: &str, needle: &str) -> Vec<CompletionItem> {
+        let (program, main) = load(source);
+        let offset = source.find(needle).unwrap() + needle.len();
+        completion(&program, main, offset, true)
+    }
+
+    #[test]
+    fn docs_signatures_and_snippets() {
+        let (program, main) = load(SOURCE);
         let at = |needle: &str| SOURCE.find(needle).unwrap() + needle.len();
         let hover = |needle| {
             let (_, defs) = program.meanings(main, at(needle)).unwrap();
@@ -561,51 +574,25 @@ fn main() {
 
     #[test]
     fn imports_and_functions_before_constants() {
-        let std = crate::check::find_std(crate::check::find_zeru(None).as_deref());
-        let root = PathBuf::from("/p/main.zr");
-        let labels = |source: &str, offset: usize| {
-            let source = source.to_string();
-            let read = |path: &Path| match path == root {
-                true => Some(source.clone()),
-                false => std::fs::read_to_string(path).ok(),
-            };
-            let program = Program::load(std::slice::from_ref(&root), std.as_deref(), read);
-            let main = program.find(&root).unwrap();
-            let mut found = completion(&program, main, offset, true);
+        let labels = |source: &str, needle: &str| {
+            let mut found = complete(source, needle);
             found.sort_by(|a, b| a.sort_text.cmp(&b.sort_text));
             found.into_iter().map(|item| item.label).collect::<Vec<_>>()
         };
-        assert_eq!(labels("fn main() {}\n#te", 15), ["#test"]);
-        let modules = labels("import std.\n", 11);
+        assert_eq!(labels("fn main() {}\n#te", "#te"), ["#test"]);
+        let modules = labels("import std.\n", "std.");
         assert!(modules.contains(&"fs".into()) && modules.contains(&"collections".into()));
         assert!(!modules.contains(&"builtin".into()));
-        assert!(labels("import std.collections.\n", 23).contains(&"hashmap".into()));
-        assert!(labels("import std.fs::{};\n", 16).contains(&"read_file".into()));
+        assert!(labels("import std.collections.\n", "collections.").contains(&"hashmap".into()));
+        assert!(labels("import std.fs::{};\n", "{").contains(&"read_file".into()));
         let source = "import std.math;\nfn main() { math::min(1, 2); }\n";
-        let members = labels(source, source.find("math::").unwrap() + 6);
+        let members = labels(source, "math::");
         let min = members.iter().position(|label| label == "min").unwrap();
         assert!(min < members.iter().position(|label| label == "PI").unwrap());
     }
 
     #[test]
     fn types_only_where_types_go_and_imports_on_accept() {
-        let std = crate::check::find_std(crate::check::find_zeru(None).as_deref());
-        let root = PathBuf::from("/p/main.zr");
-        let complete = |source: &str, needle: &str| {
-            let source = source.to_string();
-            let read = |path: &Path| match path == root {
-                true => Some(source.clone()),
-                false => std::fs::read_to_string(path).ok(),
-            };
-            let program = Program::load(std::slice::from_ref(&root), std.as_deref(), read);
-            let main = program.find(&root).unwrap();
-            completion(
-                &program,
-                main,
-                source.find(needle).unwrap() + needle.len(),
-                true,
-            )
-        };
         let edit = |found: &[CompletionItem], label: &str| {
             let item = found.iter().find(|item| item.label == label).unwrap();
             let edit = &item.additional_text_edits.as_ref().unwrap()[0];
@@ -636,42 +623,27 @@ fn main() {
     }
 
     #[test]
-    fn closure_params_and_number_limits() {
-        let source = "fn main() {\n    const v = \"1\\n2\".lines().map(fn(line) line.);\n    const m = i32.;\n}\n";
-        let std = crate::check::find_std(crate::check::find_zeru(None).as_deref());
-        let root = PathBuf::from("/p/main.zr");
-        let read = |path: &Path| match path == root {
-            true => Some(source.to_string()),
-            false => std::fs::read_to_string(path).ok(),
-        };
-        let program = Program::load(std::slice::from_ref(&root), std.as_deref(), read);
-        let main = program.find(&root).unwrap();
-        let labels = |needle: &str| {
-            let found = completion(
-                &program,
-                main,
-                source.find(needle).unwrap() + needle.len(),
-                true,
-            );
-            found.into_iter().map(|item| item.label).collect::<Vec<_>>()
-        };
-        assert!(labels("line) line.").contains(&"parse".into()));
-        assert_eq!(labels("i32."), ["MAX", "MIN"]);
-    }
-
-    #[test]
-    fn tuple_parts_after_a_dot() {
-        let source = "fn main() {\n    var slopes: Array<(usize, u8), 2> = [(1, 1), (3, 1)];\n    var a = slopes[0].\n}\n";
-        let root = PathBuf::from("/p/main.zr");
-        let read = |_: &Path| Some(source.to_string());
-        let program = Program::load(std::slice::from_ref(&root), None, read);
-        let main = program.find(&root).unwrap();
-        let offset = source.find("[0].").unwrap() + 4;
-        let found = completion(&program, main, offset, true);
-        let parts: Vec<(&str, Option<&str>)> = found
-            .iter()
-            .map(|item| (item.label.as_str(), item.detail.as_deref()))
+    fn what_a_value_has_after_a_dot() {
+        let source = "fn main() {
+    const v = \"1\\n2\".lines().map(fn(line) line.);
+    const m = i32.;
+    var slopes: Array<(usize, u8), 2> = [(1, 1), (3, 1)];
+    var a = slopes[0].
+}
+";
+        let labels = |needle| complete(source, needle).into_iter().map(|item| item.label);
+        assert!(labels("line) line.").any(|label| label == "parse"));
+        assert!(labels("i32.").eq(["MAX", "MIN"]));
+        let parts: Vec<_> = complete(source, "[0].")
+            .into_iter()
+            .map(|item| (item.label, item.detail))
             .collect();
-        assert_eq!(parts, [("0", Some("usize")), ("1", Some("u8"))]);
+        assert_eq!(
+            parts,
+            [
+                ("0".into(), Some("usize".into())),
+                ("1".into(), Some("u8".into()))
+            ]
+        );
     }
 }

@@ -105,12 +105,14 @@ pub enum UseKind {
 
 /// The value an expression ends in, when it is a name followed by calls,
 /// indexing, `?`/`!` or a struct literal's braces; or else the type its
-/// source spells, as a literal's or a cast's.
+/// source spells, as a literal's or a cast's. `type_args` are the ones a
+/// first call writes, as `<Pos>` in `Vec.new<Pos>()`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Chain {
     pub at: Option<usize>,
     pub ops: Vec<Op>,
     pub ty: Option<String>,
+    pub type_args: Option<String>,
 }
 
 impl Chain {
@@ -1330,8 +1332,7 @@ impl Parser<'_> {
                 self.bump();
                 Some(Chain {
                     at: Some(at),
-                    ops: Vec::new(),
-                    ty: None,
+                    ..Default::default()
                 })
             }
             "[" => {
@@ -1444,13 +1445,12 @@ impl Parser<'_> {
             return Some(Chain {
                 at: Some(last),
                 ops: vec![Op::Literal],
-                ty: None,
+                ..Default::default()
             });
         }
         self.explicit_call(Chain {
             at: Some(last),
-            ops: Vec::new(),
-            ty: None,
+            ..Default::default()
         })
     }
 
@@ -1460,7 +1460,9 @@ impl Parser<'_> {
         if !self.at("<") || !self.generic_call_ahead() {
             return Some(chain);
         }
+        let start = self.span().start;
         self.generic_args()?;
+        chain.type_args = Some(self.text[start..self.prev_end()].to_string());
         self.expect("(")?;
         self.delimited(|p| p.list(")", |p| p.expression().map(drop)))?;
         chain.ops.push(Op::Call);
@@ -1548,8 +1550,7 @@ impl Parser<'_> {
                 let at = self.add_use(span, UseKind::Member { object: left, dot });
                 self.explicit_call(Chain {
                     at: Some(at),
-                    ops: Vec::new(),
-                    ty: None,
+                    ..Default::default()
                 })
             }
             "?" | "!" => {

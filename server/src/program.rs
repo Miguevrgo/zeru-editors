@@ -367,7 +367,19 @@ impl Program {
                     ItemKind::Field => self.on_receiver(f, i, item.ty.as_ref()?, receiver),
                     ItemKind::Fn | ItemKind::Method if called => {
                         ops = &ops[1..];
-                        self.on_receiver(f, i, item.ty.as_ref()?, receiver)
+                        let ty = item.ty.as_ref()?;
+                        match &chain.type_args {
+                            Some(args) => {
+                                let items = &self.files[f].module.items;
+                                let owner = item.owner.map(|o| &items[o].type_params);
+                                let params = match owner {
+                                    Some(params) if item.type_params.is_empty() => params,
+                                    _ => &item.type_params,
+                                };
+                                Ty::Value(file, substitute(ty, params, &generic(args).1))
+                            }
+                            None => self.on_receiver(f, i, ty, receiver),
+                        }
                     }
                     _ => return None,
                 }
@@ -781,7 +793,9 @@ mod tests {
 
     const TYPED: &str = "enum Shape { Circle(f64), Rect(f64, f64) }
 struct Point { x: i32, fn len(self) i32 { return self.x; } }
-struct Map<K, V> { keys: Vec<K>, fn get(self, key: K) (&V)? { return None; } }
+struct Map<K, V> { keys: Vec<K>, fn new() Map<K, V> {} fn get(self, key: K) (&V)? { return None; } }
+fn pick<T>(items: Vec<T>) T {}
+fn pair() (i32, (bool, u8)) { return (1, (true, 2)); }
 struct Other { fn len(self) i32 { return 0; } }
 fn find(points: &var Vec<Point>) Point? { return None; }
 fn main() {
@@ -797,6 +811,10 @@ fn main() {
     var m: Map<i64, Point> = make();
     var f = m.get(1);
     var g = m.get(1).copy();
+    var built = Map.new<i64, Point>();
+    var got = built.get(1);
+    var popped = Vec.new<Point>().pop().unwrap();
+    var picked = pick<Point>(points);
     var s = Shape::Rect(1.0, 2.0);
     match s { Shape::Rect(w, h) => {} default => {} }
     match find(&var points) { Some(q) => {} None => {} }
@@ -825,6 +843,19 @@ fn main() {
     sl.len();
     var front = &var points[..1];
     front.sort();
+    var nums: Vec<i64> = [1];
+    var total = nums[..].sum();
+    var (first, ((flag), _)) = pair();
+    var nested: (f64, (bool, u8)) = (1.5, (true, 2));
+    var inner = nested.1.0;
+    var weights: Vec<(u8, f64)> = Vec.new();
+    for (small, weight) in weights {}
+    for (both, num) in zip(weights, nums) {}
+    var sign = if 1 < 2 { -1 } else if 2 < 3 { 0 } else { 1 };
+    for idx in 0..points.len() {}
+    var low = i64.MAX;
+    var raw = `raw`;
+    var big = 1e5;
 }
 ";
 
@@ -834,6 +865,7 @@ fn main() {
         let read = |_: &Path| Some(TYPED.to_string());
         let program = Program::load(std::slice::from_ref(&root), None, read);
         let main = program.find(&root).unwrap();
+        assert!(program.files[main].module.errors.is_empty());
         let locals = &program.files[main].module.locals;
         let shown = |name: &str| {
             let at = locals.iter().position(|l| l.name == name).unwrap();
@@ -851,6 +883,10 @@ fn main() {
             ("item", "item: Point"),
             ("f", "var f: (&Point)?"),
             ("g", "var g: Point?"),
+            ("built", "var built: Map<i64, Point>"),
+            ("got", "var got: (&Point)?"),
+            ("popped", "var popped: Point"),
+            ("picked", "var picked: Point"),
             ("h", "h: f64"),
             ("q", "q: Point"),
             ("v", "v: i32"),
@@ -869,6 +905,19 @@ fn main() {
             ("lit", "var lit: Vec<i32>"),
             ("label", "label: str"),
             ("val", "val: Point"),
+            ("total", "var total: i64"),
+            ("first", "first: i32"),
+            ("flag", "flag: bool"),
+            ("inner", "var inner: bool"),
+            ("small", "small: u8"),
+            ("weight", "weight: f64"),
+            ("both", "both: (u8, f64)"),
+            ("num", "num: i64"),
+            ("sign", "var sign: i32"),
+            ("idx", "idx: usize"),
+            ("low", "var low: i64"),
+            ("raw", "var raw: str"),
+            ("big", "var big: f64"),
         ] {
             assert_eq!(shown(name), expected);
         }
