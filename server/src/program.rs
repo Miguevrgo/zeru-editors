@@ -49,10 +49,10 @@ const INTEGERS: [&str; 9] = [
 fn builtin(ty: &str) -> Option<(&'static str, Vec<&str>)> {
     let ty = strip(ty);
     if let Some(inner) = ty.strip_suffix('?') {
-        return Some(("Optional", vec![inner, strip(inner)]));
+        return Some(("Optional", vec![unparen(inner), strip(inner)]));
     }
     if let Some(inner) = ty.strip_suffix('!') {
-        return Some(("Result", vec![inner]));
+        return Some(("Result", vec![unparen(inner)]));
     }
     if let Some(inner) = ty.strip_prefix('[').and_then(|ty| ty.strip_suffix(']')) {
         return Some(("Slice", vec![inner]));
@@ -66,7 +66,8 @@ fn builtin(ty: &str) -> Option<(&'static str, Vec<&str>)> {
     (ty == "str").then(|| ("Str", Vec::new()))
 }
 
-/// `ty` with each type parameter in `params` replaced by its argument.
+/// `ty` with each type parameter in `params` replaced by its argument, a
+/// reference in parentheses where a `?` or `!` follows, as `(&T)?`.
 fn substitute(ty: &str, params: &[String], args: &[&str]) -> String {
     let mut found = String::new();
     let mut last = 0;
@@ -78,7 +79,12 @@ fn substitute(ty: &str, params: &[String], args: &[&str]) -> String {
             .and_then(|at| args.get(at))
         {
             found += &ty[last..token.span.start];
-            found += arg;
+            let wrapped =
+                ty[token.span.end..].starts_with(['?', '!']) && arg.starts_with(['&', '*']);
+            match wrapped {
+                true => found += &format!("({arg})"),
+                false => found += arg,
+            }
             last = token.span.end;
         }
     }
@@ -459,6 +465,7 @@ impl Program {
                 Op::Ref if sliced => written,
                 Op::RefVar if sliced => format!("&var {}", written.strip_prefix('&')?),
                 Op::List => format!("Vec<{written}>"),
+                Op::Array(count) => format!("Array<{written}, {count}>"),
                 Op::Optional if written.ends_with('?') => written,
                 Op::Optional => format!("{written}?"),
                 Op::Index => element(&written)?,
@@ -467,7 +474,7 @@ impl Program {
                     "str" | "String" => "str".to_string(),
                     _ => format!("&[{}]", element(&written)?),
                 },
-                Op::Unwrap => strip(&written).strip_suffix(['?', '!'])?.to_string(),
+                Op::Unwrap => unparen(strip(&written).strip_suffix(['?', '!'])?).to_string(),
                 Op::Ref => format!("&{written}"),
                 Op::RefVar => format!("&var {written}"),
                 Op::Deref => {
@@ -703,6 +710,48 @@ impl Program {
         Ty::Value(file, ty.to_string())
     }
 
+    /// Whether `.copy()` applies to a value of the struct `owner` of `file`:
+    /// it owns memory, in a field or deeper, and has no `drop`.
+    pub fn copies(&self, file: usize, owner: usize, depth: usize) -> bool {
+        let items = &self.files[file].module.items;
+        let has_drop = self
+            .children(file, owner)
+            .any(|at| items[at].name == "drop");
+        !has_drop
+            && self.children(file, owner).any(|at| {
+                items[at].kind == ItemKind::Field
+                    && items[at]
+                        .ty
+                        .as_deref()
+                        .is_some_and(|ty| self.owns(file, ty, depth + 1))
+            })
+    }
+
+    /// Whether a value of the written type `ty` owns memory on the heap.
+    fn owns(&self, file: usize, ty: &str, depth: usize) -> bool {
+        let ty = ty.trim();
+        if depth > 8 || ty.starts_with(['&', '*']) {
+            return false;
+        }
+        if let Some(inner) = ty.strip_suffix(['?', '!']) {
+            return self.owns(file, inner, depth + 1);
+        }
+        if ty.starts_with('(') {
+            return (0..)
+                .map_while(|at| part(ty, at))
+                .any(|p| self.owns(file, &p, depth + 1));
+        }
+        match generic(ty) {
+            ("Vec" | "String", _) => true,
+            ("Array", args) => args
+                .first()
+                .is_some_and(|elem| self.owns(file, elem, depth + 1)),
+            _ => self
+                .struct_of(file, ty)
+                .is_some_and(|(f, at)| f != BUILTINS && self.copies(f, at, depth + 1)),
+        }
+    }
+
     /// The struct a value of type `ty`, written in `file`, is.
     pub fn struct_of(&self, file: usize, ty: &str) -> Option<(usize, usize)> {
         let (f, at) = self.named_type(file, ty)?;
@@ -856,6 +905,15 @@ fn modules(dir: &Path) -> Vec<PathBuf> {
             _ => Vec::new(),
         })
         .collect()
+}
+
+/// `ty` without the parentheses around a single type, as `&T` for `(&T)`.
+fn unparen(ty: &str) -> &str {
+    let inner = ty
+        .trim()
+        .strip_prefix('(')
+        .and_then(|t| t.strip_suffix(')'));
+    inner.filter(|inner| !inner.contains(',')).unwrap_or(ty)
 }
 
 /// A type seen through references, pointers and parentheses.
@@ -1143,6 +1201,10 @@ fn main() {
     var matched = match n { 0 => None, default => n };
     var mask = (1 << n) - wide;
     var copied = a.copy();
+    var refs: Vec<&Point> = make();
+    var taken = refs.pop().unwrap();
+    var arr = [1, 2, 3];
+    var zeros = [0; 4];
 }
 ";
 
@@ -1161,7 +1223,7 @@ fn main() {
         for (name, expected) in [
             ("a", "var a: &var Point"),
             ("b", "var b: Point"),
-            ("c", "var c: (&Point)"),
+            ("c", "var c: &Point"),
             ("d", "var d: Point"),
             ("e", "var e: Point"),
             ("p", "p: Point"),
@@ -1224,6 +1286,9 @@ fn main() {
             ("matched", "var matched: i32?"),
             ("mask", "var mask: i64"),
             ("copied", "var copied: Point"),
+            ("taken", "var taken: &Point"),
+            ("arr", "var arr: Array<i32, 3>"),
+            ("zeros", "var zeros: Array<i32, 4>"),
         ] {
             assert_eq!(shown(name), expected);
         }

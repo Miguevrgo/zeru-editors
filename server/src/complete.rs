@@ -265,15 +265,24 @@ fn members(program: &Program, file: usize, ty: Ty) -> Vec<CompletionItem> {
             None => return parts(&ty),
         },
     };
+    let visible = |member: &Item| member.is_pub || f == file || f == BUILTINS;
     let callable = |member: &Item| {
-        (member.is_pub || f == file || f == BUILTINS)
-            && member.name != "drop"
-            && !(shared && member.decl.contains("(var self"))
+        visible(member) && member.name != "drop" && !(shared && member.decl.contains("(var self"))
     };
-    items_of(program, f, Some(owner), 1, |member| match on_value {
-        true => member.kind == ItemKind::Field || member.has_self && callable(member),
+    let mut found = items_of(program, f, Some(owner), 1, |member| match on_value {
+        true => {
+            member.kind == ItemKind::Field && visible(member) || member.has_self && callable(member)
+        }
         false => member.kind == ItemKind::Method && !member.has_self && callable(member),
-    })
+    });
+    let name = &program.files[f].module.items[owner].name;
+    if on_value && f != BUILTINS && program.copies(f, owner, 0) {
+        found.push(CompletionItem {
+            detail: Some(format!("fn copy(self) {name}")),
+            ..entry("copy", CompletionItemKind::METHOD, 1)
+        });
+    }
+    found
 }
 
 /// The parts of a tuple, as `0` and `1` of `(i32, str)`, each with its type.
@@ -294,7 +303,8 @@ fn path_items(program: &Program, file: usize, def: Def) -> Vec<CompletionItem> {
     match def {
         Def::Module(f) => items_of(program, f, None, 1, |item| item.is_pub),
         Def::Item(f, owner) => items_of(program, f, Some(owner), 1, |item| {
-            !item.has_self && (item.is_pub || f == file || f == BUILTINS)
+            let shown = item.is_pub || item.kind == ItemKind::Variant || f == file || f == BUILTINS;
+            !item.has_self && shown
         }),
         Def::Local(..) => Vec::new(),
     }
@@ -312,11 +322,14 @@ fn names(program: &Program, file: usize, offset: usize) -> Vec<CompletionItem> {
         .map(|at| declared(program, Def::Local(file, at), 0))
         .collect();
     found.extend(items_of(program, file, None, 2, |_| true));
+    let mut seen_modules = HashSet::new();
     for (import, target) in module.imports.iter().zip(&program.files[file].imports) {
         let Some(target) = *target else {
             continue;
         };
-        found.push(declared(program, Def::Module(target), 3));
+        if seen_modules.insert(target) {
+            found.push(declared(program, Def::Module(target), 3));
+        }
         found.extend(items_of(program, target, None, 3, |item| {
             import.symbols.contains(&item.name)
         }));
@@ -620,6 +633,37 @@ fn main() {
             edit(&complete(source, ": Ha"), "HashMap"),
             (0, 33, "HashMap".into())
         );
+    }
+
+    #[test]
+    fn completion_offers_what_the_compiler_accepts() {
+        let labels = |source: &str, needle: &str| {
+            complete(source, needle)
+                .into_iter()
+                .map(|item| item.label)
+                .collect::<Vec<_>>()
+        };
+        let source = "import std.term::{Key};
+import std.collections.hashmap::{HashMap};
+struct Plain { n: i32 }
+fn main() {
+    const k = Key::;
+    var m: HashMap<i32, i32> = HashMap.new();
+    m.
+    const p = Plain { n: 1 };
+    p.
+}
+";
+        assert!(labels(source, "Key::").contains(&"Enter".to_string()));
+        let map = labels(source, "    m.");
+        assert!(map.contains(&"insert".to_string()) && map.contains(&"copy".to_string()));
+        assert!(!map.contains(&"entries".to_string()));
+        assert!(!labels(source, "    p.").contains(&"copy".to_string()));
+        let owner = "struct Owner { items: Vec<i32> }\nfn main() {\n    const o = Owner { items: Vec.new() };\n    o.\n}\n";
+        assert!(labels(owner, "    o.").contains(&"copy".to_string()));
+        let twice = "import std.collections.hashmap;\nimport std.collections.hashmap::{HashMap};\nfn main() { var m: ha }\n";
+        let found = labels(twice, ": ha");
+        assert_eq!(found.iter().filter(|label| *label == "hashmap").count(), 1);
     }
 
     #[test]

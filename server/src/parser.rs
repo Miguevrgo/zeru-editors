@@ -167,6 +167,7 @@ pub enum Op {
     Deref,
     Optional,
     List,
+    Array(usize),
     Closure,
 }
 
@@ -1377,8 +1378,13 @@ impl Parser<'_> {
             }
             "[" => {
                 self.bump();
-                self.delimited(Self::array)?;
-                Some(Chain::default())
+                Some(match self.delimited(Self::array)? {
+                    Some((mut chain, Some(count))) => {
+                        chain.ops.push(Op::Array(count));
+                        chain
+                    }
+                    _ => Chain::default(),
+                })
             }
             "(" => self.grouped(),
             "-" | "!" => {
@@ -1468,7 +1474,7 @@ impl Parser<'_> {
         if self.name(self.module.uses[last].span) == "Vec" && self.at("[") {
             self.bump();
             let first = self.delimited(Self::array)?;
-            return Some(first.map_or_else(Chain::default, |mut chain| {
+            return Some(first.map_or_else(Chain::default, |(mut chain, _)| {
                 chain.ops.push(Op::List);
                 chain
             }));
@@ -1643,20 +1649,30 @@ impl Parser<'_> {
         })
     }
 
-    /// The elements up to `]`, giving the first one.
-    fn array(&mut self) -> Option<Option<Chain>> {
+    /// The elements up to `]`: the first one, and how many there are when
+    /// the source says, as 3 in `[a, b, c]` and 4 in `[x; 4]`.
+    fn array(&mut self) -> Option<Option<(Chain, Option<usize>)>> {
         if self.eat("]") {
             return Some(None);
         }
         let first = self.expression()?;
+        let mut count = Some(1);
         if self.eat(";") {
+            let start = self.span().start;
             self.expression()?;
+            count = self.text[start..self.prev_end()]
+                .replace('_', "")
+                .parse()
+                .ok();
         } else if self.eat(",") {
-            return self
-                .list("]", |p| p.expression().map(drop))
-                .map(|_| Some(first));
+            let mut more = 0;
+            self.list("]", |p| {
+                more += 1;
+                p.expression().map(drop)
+            })?;
+            return Some(Some((first, count.map(|count| count + more))));
         }
-        self.expect("]").map(|_| Some(first))
+        self.expect("]").map(|_| Some((first, count)))
     }
 
     fn match_(&mut self) -> Option<Chain> {
