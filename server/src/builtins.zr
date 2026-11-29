@@ -976,7 +976,8 @@ struct Optional<T, U> {
     fn unwrap(self) T {}
 
     // Returns a copy of the value it holds, read through the reference when
-    // it holds one.
+    // it holds one: `U` is `T` without its reference, so a `(&Point)?` gives
+    // a `Point?` and an `i32?` an `i32?`.
     fn copy(self) U? {}
 }
 
