@@ -63,7 +63,7 @@ pub fn completion(
                 .into(),
             None => object
                 .and_then(|object| program.type_of(file, object))
-                .map(|ty| members(program, file, ty))
+                .map(|ty| members(program, file, ty, start))
                 .unwrap_or_default(),
         }
     } else if in_type {
@@ -248,10 +248,19 @@ fn items_of(
 
 /// The fields and methods of a value, or the functions of a type, that
 /// code in `file` may call: a method of another module only when public,
-/// and never `drop`, which runs by itself.
-fn members(program: &Program, file: usize, ty: Ty) -> Vec<CompletionItem> {
+/// and never `drop`, which runs by itself; on a type parameter, the
+/// methods of the traits that bound it at `offset`.
+fn members(program: &Program, file: usize, ty: Ty, offset: usize) -> Vec<CompletionItem> {
     let (f, owner, on_value, shared) = match ty {
         Ty::Static(f, owner) => (f, owner, false, false),
+        Ty::Value(_, ty) if !program.bounds(file, &ty, offset).is_empty() => {
+            let traits = program.bounds(file, &ty, offset).into_iter();
+            return traits
+                .flat_map(|(f, owner)| {
+                    items_of(program, f, Some(owner), 1, |m| m.kind == ItemKind::Method)
+                })
+                .collect();
+        }
         Ty::Value(f, ty) => match program.struct_of(f, &ty) {
             Some((f, owner)) => {
                 let written = ty.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
@@ -733,6 +742,9 @@ fn main() {
         assert!(!labels(source, "    p.").contains(&"copy".to_string()));
         let owner = "struct Owner { items: Vec<i32> }\nfn main() {\n    const o = Owner { items: Vec.new() };\n    o.\n}\n";
         assert!(labels(owner, "    o.").contains(&"copy".to_string()));
+        let bounded =
+            "trait Named {\n    fn name(self) str;\n}\nfn greet<T: Named>(who: T) {\n    who.\n}\n";
+        assert_eq!(labels(bounded, "who."), ["name"]);
         let twice = "import std.collections.hashmap;\nimport std.collections.hashmap::{HashMap};\nfn main() { var m: ha }\n";
         let found = labels(twice, ": ha");
         assert_eq!(found.iter().filter(|label| *label == "hashmap").count(), 1);

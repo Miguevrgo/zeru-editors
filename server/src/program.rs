@@ -314,10 +314,13 @@ impl Program {
                     .trim_start()
                     .starts_with('(');
                 match self.type_of_in(file, object, depth + 1)? {
-                    Ty::Value(f, ty) => {
-                        let (f, owner) = self.named_type(f, &ty)?;
-                        self.member(f, owner, name, called)
-                    }
+                    Ty::Value(f, ty) => match self.named_type(f, &ty) {
+                        Some((f, owner)) => self.member(f, owner, name, called),
+                        None => self
+                            .bounds(file, &ty, used.span.start)
+                            .into_iter()
+                            .find_map(|(f, owner)| self.member(f, owner, name, called)),
+                    },
                     Ty::Static(f, owner) => self.member(f, owner, name, called),
                 }
             }
@@ -841,7 +844,16 @@ impl Program {
         })?;
         let name = self.text(file, used.span);
         let mut found = Vec::new();
-        for (f, source) in self.files.iter().enumerate().skip(BUILTINS + 1) {
+        let seen = |f: usize| {
+            f == file || self.prelude == Some(f) || self.files[file].imports.contains(&Some(f))
+        };
+        for (f, source) in self
+            .files
+            .iter()
+            .enumerate()
+            .skip(BUILTINS + 1)
+            .filter(|&(f, _)| seen(f))
+        {
             let items = &source.module.items;
             for (at, item) in items.iter().enumerate() {
                 let member = matches!(item.kind, ItemKind::Field | ItemKind::Method);
@@ -902,6 +914,23 @@ impl Program {
     }
 
     /// The declaration `def` names, as hover shows it.
+    /// The traits that bound `ty` where it is a type parameter in scope at
+    /// `offset` of `file`, as `Named` for `T` in `fn greet<T: Named>`.
+    pub fn bounds(&self, file: usize, ty: &str, offset: usize) -> Vec<(usize, usize)> {
+        let Some(Def::Local(f, local)) = self.lookup(file, strip(ty), offset, true) else {
+            return Vec::new();
+        };
+        let decl = &self.files[f].module.locals[local].decl;
+        let Some((_, bounds)) = decl.split_once(':') else {
+            return Vec::new();
+        };
+        bounds
+            .split('+')
+            .filter_map(|bound| self.named_type(f, bound.trim()))
+            .filter(|&(tf, at)| self.files[tf].module.items[at].kind == ItemKind::Trait)
+            .collect()
+    }
+
     /// The type of local `at` of `file` as the file writes it, unless part of
     /// it is not known, as a type parameter no argument filled.
     pub fn shown_local(&self, file: usize, at: usize) -> Option<String> {
