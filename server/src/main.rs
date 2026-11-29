@@ -692,10 +692,15 @@ fn hints(program: &Program, file: usize) -> Vec<InlayHint> {
         .filter(|(_, local)| matches!(local.kind, LocalKind::Var | LocalKind::Binding))
         .filter(|(_, local)| !matches!(local.hint, Some(Hint::Written(_))))
         .filter_map(|(at, local)| {
-            let Some(Ty::Value(_, ty)) = program.local_type(file, at, 0) else {
+            let Some(Ty::Value(from, ty)) = program.local_type(file, at, 0) else {
                 return None;
             };
-            Some(hint(local.span.end, format!(": {ty}"), InlayHintKind::TYPE))
+            let shown = program.shown(file, from, &ty);
+            Some(hint(
+                local.span.end,
+                format!(": {shown}"),
+                InlayHintKind::TYPE,
+            ))
         });
     found.extend(types);
     found
@@ -775,5 +780,26 @@ fn main() {
             })
             .collect();
         assert_eq!(labels, ["w:", ": i32", ": i32"]);
+    }
+
+    #[test]
+    fn a_type_hint_names_its_module_as_the_file_must() {
+        let source = "import std.os;\nimport std.fs::{File};\nfn main() {\n    const c = os::Clock.now();\n    const f = File.open(\"x\");\n}\n";
+        let std = crate::check::find_std(crate::check::find_zeru(None).as_deref());
+        let root = PathBuf::from("/p/main.zr");
+        let read = |path: &Path| match path == root {
+            true => Some(source.to_string()),
+            false => std::fs::read_to_string(path).ok(),
+        };
+        let program = Program::load(std::slice::from_ref(&root), std.as_deref(), read);
+        let main = program.find(&root).unwrap();
+        let labels: Vec<String> = hints(&program, main)
+            .into_iter()
+            .map(|hint| match hint.label {
+                InlayHintLabel::String(label) => label,
+                _ => String::new(),
+            })
+            .collect();
+        assert_eq!(labels, ["path:", ": os::Clock", ": File!"]);
     }
 }

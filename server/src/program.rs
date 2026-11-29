@@ -57,8 +57,10 @@ fn builtin(ty: &str) -> Option<(&'static str, Vec<&str>)> {
     if let Some(inner) = ty.strip_prefix('[').and_then(|ty| ty.strip_suffix(']')) {
         return Some(("Slice", vec![inner]));
     }
-    if let ("Array", args) = generic(ty) {
-        return Some(("Slice", vec![args[0]]));
+    if let ("Array", args) = generic(ty)
+        && let Some(&elem) = args.first()
+    {
+        return Some(("Slice", vec![elem]));
     }
     if INTEGERS.contains(&ty) {
         return Some(("Int", vec![ty]));
@@ -848,13 +850,44 @@ impl Program {
     }
 
     /// The declaration `def` names, as hover shows it.
+    /// The type `ty`, written in file `from`, as file `file` writes it: a
+    /// struct or enum of a module it imports whole qualified by that module,
+    /// as `fs::File`.
+    pub fn shown(&self, file: usize, from: usize, ty: &str) -> String {
+        let module = &self.files[file].module;
+        let mut out = String::new();
+        let mut last = 0;
+        for token in lex(ty) {
+            let name = &ty[token.span.start..token.span.end];
+            let qualified = ty[..token.span.start].trim_end().ends_with("::");
+            let Some((target, _)) = self.named_type(from, name).filter(|_| !qualified) else {
+                continue;
+            };
+            let imported = module.imports.iter().zip(&self.files[file].imports);
+            let mut whole = None;
+            for (import, _) in imported.filter(|(_, to)| **to == Some(target)) {
+                if import.symbols.iter().any(|symbol| symbol == name) {
+                    whole = None;
+                    break;
+                }
+                whole = whole.or(import.path.last());
+            }
+            if let Some(prefix) = whole.filter(|_| target != file) {
+                out += &ty[last..token.span.start];
+                out += &format!("{prefix}::{name}");
+                last = token.span.end;
+            }
+        }
+        out + &ty[last..]
+    }
+
     pub fn describe(&self, def: Def) -> String {
         match def {
             Def::Local(f, at) => {
                 let local = &self.files[f].module.locals[at];
                 match self.local_type(f, at, 0) {
-                    Some(Ty::Value(_, ty)) if !local.decl.contains(':') => {
-                        format!("{}: {ty}", local.decl)
+                    Some(Ty::Value(tf, ty)) if !local.decl.contains(':') => {
+                        format!("{}: {}", local.decl, self.shown(f, tf, &ty))
                     }
                     _ => local.decl.clone(),
                 }
@@ -1087,7 +1120,7 @@ mod tests {
             Some(Def::Module(geo))
         );
         assert_eq!(program.occurrences(Def::Item(geo, 1)).len(), 4);
-        assert_eq!(program.describe(Def::Local(main, 0)), "var p: Point");
+        assert_eq!(program.describe(Def::Local(main, 0)), "var p: geo::Point");
     }
 
     #[test]
