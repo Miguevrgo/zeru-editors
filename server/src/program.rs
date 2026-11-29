@@ -379,7 +379,7 @@ impl Program {
                 match item.kind {
                     ItemKind::Struct | ItemKind::Enum if ops.first() == Some(&Op::Literal) => {
                         ops = &ops[1..];
-                        Ty::Value(f, item.name.clone())
+                        Ty::Value(f, self.literal_type(file, f, i, chain, depth))
                     }
                     ItemKind::Struct | ItemKind::Enum => Ty::Static(f, i),
                     ItemKind::Variant => {
@@ -522,6 +522,40 @@ impl Program {
                 (plain && named == Some(Def::Local(file, local)) && generic(param).0 == base)
                     .then(|| Ty::Value(f, param.to_string()))
             })
+    }
+
+    /// The type a literal of the struct `item` of `f` makes: its name, with
+    /// the type arguments its field values give, as `Pair<i32>`.
+    fn literal_type(
+        &self,
+        file: usize,
+        f: usize,
+        item: usize,
+        chain: &Chain,
+        depth: usize,
+    ) -> String {
+        let declared = &self.files[f].module.items[item];
+        if declared.type_params.is_empty() {
+            return declared.name.clone();
+        }
+        let mut written = Vec::new();
+        let mut given = Vec::new();
+        for (name, value) in chain.fields.iter().zip(&chain.parts) {
+            let field = self
+                .children(f, item)
+                .find(|&at| self.files[f].module.items[at].name == *name);
+            if let Some(ty) = field.and_then(|at| self.files[f].module.items[at].ty.clone()) {
+                written.push(format!("{name}: {ty}"));
+                given.push((0, value.clone()));
+            }
+        }
+        let found = self.bound(file, &declared.type_params, &written, &given, depth);
+        let args: Vec<String> = found
+            .into_iter()
+            .zip(&declared.type_params)
+            .map(|(found, param)| found.unwrap_or_else(|| param.clone()))
+            .collect();
+        format!("{}<{}>", declared.name, args.join(", "))
     }
 
     /// What the arguments `given` for parameters written as `written` say
@@ -850,6 +884,27 @@ impl Program {
     }
 
     /// The declaration `def` names, as hover shows it.
+    /// The type of local `at` of `file` as the file writes it, unless part of
+    /// it is not known, as a type parameter no argument filled.
+    pub fn shown_local(&self, file: usize, at: usize) -> Option<String> {
+        let Some(Ty::Value(from, ty)) = self.local_type(file, at, 0) else {
+            return None;
+        };
+        let offset = self.files[file].module.locals[at].span.start;
+        let known = lex(&ty).iter().all(|token| {
+            let name = &ty[token.span.start..token.span.end];
+            let word = name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_');
+            !word
+                || ty[..token.span.start].trim_end().ends_with("::")
+                || PRIMITIVES.contains(&name)
+                || matches!(name, "Array" | "var" | "fn")
+                || self.lookup(file, name, offset, true).is_some()
+                || self.named_type(from, name).is_some()
+                || self.named_type(file, name).is_some()
+        });
+        known.then(|| self.shown(file, from, &ty))
+    }
+
     /// The type `ty`, written in file `from`, as file `file` writes it: a
     /// struct or enum of a module it imports whole qualified by that module,
     /// as `fs::File`.
@@ -885,10 +940,8 @@ impl Program {
         match def {
             Def::Local(f, at) => {
                 let local = &self.files[f].module.locals[at];
-                match self.local_type(f, at, 0) {
-                    Some(Ty::Value(tf, ty)) if !local.decl.contains(':') => {
-                        format!("{}: {}", local.decl, self.shown(f, tf, &ty))
-                    }
+                match self.shown_local(f, at) {
+                    Some(ty) if !local.decl.contains(':') => format!("{}: {ty}", local.decl),
                     _ => local.decl.clone(),
                 }
             }
@@ -1151,6 +1204,8 @@ fn pair() (i32, (bool, u8)) { return (1, (true, 2)); }
 fn swap<T>(twin: (T, T)) (T, T) {}
 fn either<T>(lhs: T, rhs: T) T {}
 fn takes(given_list: &Vec<i64>) {}
+struct Wrap<T> { inner: T }
+fn make_any<T>() T {}
 struct Other { fn len(self) i32 { return 0; } }
 fn find(points: &var Vec<Point>) Point? { return None; }
 fn main() {
@@ -1238,6 +1293,8 @@ fn main() {
     var taken = refs.pop().unwrap();
     var arr = [1, 2, 3];
     var zeros = [0; 4];
+    var wrapped = Wrap { inner: txt };
+    var anything = make_any();
 }
 ";
 
@@ -1322,6 +1379,8 @@ fn main() {
             ("taken", "var taken: &Point"),
             ("arr", "var arr: Array<i32, 3>"),
             ("zeros", "var zeros: Array<i32, 4>"),
+            ("wrapped", "var wrapped: Wrap<str>"),
+            ("anything", "var anything"),
         ] {
             assert_eq!(shown(name), expected);
         }

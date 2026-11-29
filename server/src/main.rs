@@ -42,7 +42,7 @@ use serde_json::{Value, json};
 
 use lexer::Span;
 use parser::{Hint, ItemKind, LocalKind};
-use program::{BUILTINS, Def, Program, Ty};
+use program::{BUILTINS, Def, Program};
 
 /// What the main loop answers: a message from the editor, which closing
 /// its end turns into `exit`, or a finished check.
@@ -692,10 +692,7 @@ fn hints(program: &Program, file: usize) -> Vec<InlayHint> {
         .filter(|(_, local)| matches!(local.kind, LocalKind::Var | LocalKind::Binding))
         .filter(|(_, local)| !matches!(local.hint, Some(Hint::Written(_))))
         .filter_map(|(at, local)| {
-            let Some(Ty::Value(from, ty)) = program.local_type(file, at, 0) else {
-                return None;
-            };
-            let shown = program.shown(file, from, &ty);
+            let shown = program.shown_local(file, at)?;
             Some(hint(
                 local.span.end,
                 format!(": {shown}"),

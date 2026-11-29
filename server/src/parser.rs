@@ -105,7 +105,8 @@ pub enum UseKind {
 
 /// The value an expression ends in, when it is a name followed by calls,
 /// indexing, `?`/`!` or a struct literal's braces; or else the type its
-/// source spells, as a literal's or a cast's, or the `parts` of a tuple.
+/// source spells, as a literal's or a cast's, or the `parts` of a tuple; a
+/// struct literal's `parts` are the values of its `fields`.
 /// `type_args` are the ones a first call writes, as `<Pos>` in
 /// `Vec.new<Pos>()`; `number` marks a number written out, which takes the
 /// type of what it meets.
@@ -116,6 +117,7 @@ pub struct Chain {
     pub ty: Option<String>,
     pub type_args: Option<String>,
     pub parts: Vec<Chain>,
+    pub fields: Vec<String>,
     pub number: bool,
 }
 
@@ -1481,17 +1483,22 @@ impl Parser<'_> {
         }
         if !self.no_struct && self.at("{") {
             self.bump();
+            let (mut fields, mut parts) = (Vec::new(), Vec::new());
             self.delimited(|p| {
                 p.list("}", |p| {
                     let field = p.ident("field name")?;
                     p.add_use(field, UseKind::Field { owner: last });
                     p.expect(":")?;
-                    p.expression().map(drop)
+                    fields.push(p.name(field));
+                    parts.push(p.expression()?);
+                    Some(())
                 })
             })?;
             return Some(Chain {
                 at: Some(last),
                 ops: vec![Op::Literal],
+                fields,
+                parts,
                 ..Default::default()
             });
         }
