@@ -12,7 +12,7 @@ use lsp_types::{
 use crate::Lines;
 use crate::lexer::{KEYWORDS, Kind, PRIMITIVES, lex};
 use crate::parser::{Item, ItemKind, LocalKind, UseKind};
-use crate::program::{BUILTINS, Def, Program, Ty, part};
+use crate::program::{BUILTINS, Def, Program, Ty, generic, part};
 
 pub fn completion(
     program: &Program,
@@ -463,26 +463,33 @@ pub fn signature_help(program: &Program, file: usize, offset: usize) -> Option<S
     let callee = tokens.get(open?.checked_sub(1)?)?.span;
     let uses = &program.files[file].module.uses;
     let used = uses.iter().position(|used| used.span == callee)?;
-    let Def::Item(f, at) = program.resolve(file, used)? else {
-        return None;
+    let (label, params, docs) = match program.resolve(file, used)? {
+        Def::Item(f, at) => {
+            let items = &program.files[f].module.items;
+            let function = &items[at];
+            let label = match (function.kind, function.owner) {
+                (ItemKind::Fn | ItemKind::Method, _) => function.decl.clone(),
+                (ItemKind::Variant, Some(owner)) => {
+                    format!("{}::{}", items[owner].name, function.decl)
+                }
+                _ => return None,
+            };
+            (label, function.params.clone(), function.docs.clone())
+        }
+        Def::Local(f, at) => closure_signature(program, f, at)?,
+        Def::Module(_) => return None,
     };
-    let function = &program.files[f].module.items[at];
-    if !matches!(function.kind, ItemKind::Fn | ItemKind::Method) {
-        return None;
-    }
-    let parameters = function.params.iter().map(|param| ParameterInformation {
-        label: ParameterLabel::Simple(param.clone()),
+    let parameters = params.into_iter().map(|param| ParameterInformation {
+        label: ParameterLabel::Simple(param),
         documentation: None,
     });
-    let docs = (!function.docs.is_empty()).then(|| {
-        Documentation::MarkupContent(MarkupContent {
-            kind: MarkupKind::Markdown,
-            value: function.docs.clone(),
-        })
-    });
+    let docs = (!docs.is_empty()).then_some(Documentation::MarkupContent(MarkupContent {
+        kind: MarkupKind::Markdown,
+        value: docs,
+    }));
     Some(SignatureHelp {
         signatures: vec![SignatureInformation {
-            label: function.decl.clone(),
+            label,
             documentation: docs,
             parameters: Some(parameters.collect()),
             active_parameter: None,
@@ -490,6 +497,47 @@ pub fn signature_help(program: &Program, file: usize, offset: usize) -> Option<S
         active_signature: Some(0),
         active_parameter: Some(commas),
     })
+}
+
+/// The signature of the closure local `at` of `file` holds: its written
+/// `fn(..)` type, or else the `fn(..)` it is given, and each parameter.
+fn closure_signature(
+    program: &Program,
+    file: usize,
+    at: usize,
+) -> Option<(String, Vec<String>, String)> {
+    let local = &program.files[file].module.locals[at];
+    let text = &program.files[file].text;
+    let written = match &local.hint {
+        Some(crate::parser::Hint::Written(ty)) => ty.trim().to_string(),
+        _ => {
+            let after = &text[local.span.end..];
+            let start = after.find("fn(").filter(|&at| after[..at].trim() == "=")?;
+            after[start..].lines().next()?.to_string()
+        }
+    };
+    let inner = written.strip_prefix("fn(")?;
+    let mut depth = 1;
+    let close = inner.char_indices().find_map(|(at, c)| {
+        match c {
+            '(' | '<' | '[' => depth += 1,
+            ')' | '>' | ']' => depth -= 1,
+            _ => {}
+        }
+        (depth == 0).then_some(at)
+    })?;
+    let listed = format!("_<{}>", &inner[..close]);
+    let params: Vec<String> = generic(&listed)
+        .1
+        .iter()
+        .filter(|p| !p.is_empty())
+        .map(|p| p.to_string())
+        .collect();
+    Some((
+        format!("{}: fn({})", local.name, params.join(", ")),
+        params,
+        String::new(),
+    ))
 }
 
 #[cfg(test)]
@@ -633,6 +681,30 @@ fn main() {
             edit(&complete(source, ": Ha"), "HashMap"),
             (0, 33, "HashMap".into())
         );
+    }
+
+    #[test]
+    fn signature_help_for_variants_closures_and_zip() {
+        let source = "enum Shape { Circle(f64), Rect(f64, f64) }
+fn main() {
+    const s = Shape::Rect(1.0, 2.0);
+    const f = fn(x: i32, y: i32) x + y;
+    const n = f(1, 2);
+    for (a, b) in zip(Vec[1], Vec[2]) {}
+}
+";
+        let (program, main) = load(source);
+        let label = |needle: &str| {
+            let offset = source.find(needle).unwrap() + needle.len();
+            let help = signature_help(&program, main, offset).unwrap();
+            (help.signatures[0].label.clone(), help.active_parameter)
+        };
+        assert_eq!(
+            label("Shape::Rect(1.0, "),
+            ("Shape::Rect(f64, f64)".into(), Some(1))
+        );
+        assert_eq!(label("f(1, "), ("f: fn(x: i32, y: i32)".into(), Some(1)));
+        assert!(label("zip(").0.starts_with("pub fn zip"));
     }
 
     #[test]

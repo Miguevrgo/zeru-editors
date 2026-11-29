@@ -1053,6 +1053,7 @@ impl Parser<'_> {
             }
             p.expect("in")?;
             if single.is_none() && p.at("zip") && p.nth(1) == "(" {
+                p.add_use(p.span(), UseKind::Name);
                 p.bump();
                 p.bump();
                 let first = p.expression()?;
