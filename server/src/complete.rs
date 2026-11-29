@@ -247,9 +247,10 @@ fn items_of(
 }
 
 /// The fields and methods of a value, or the functions of a type, that
-/// code in `file` may call: a method of another module only when public,
-/// and never `drop`, which runs by itself; on a type parameter, the
-/// methods of the traits that bound it at `offset`.
+/// code in `file` may use: every field, as fields are visible wherever their
+/// struct is, a method of another module only when public, and never `drop`,
+/// which runs by itself; on a type parameter, the methods of the traits that
+/// bound it at `offset`.
 fn members(program: &Program, file: usize, ty: Ty, offset: usize) -> Vec<CompletionItem> {
     let (f, owner, on_value, shared) = match ty {
         Ty::Static(f, owner) => (f, owner, false, false),
@@ -280,7 +281,7 @@ fn members(program: &Program, file: usize, ty: Ty, offset: usize) -> Vec<Complet
     };
     let mut found = items_of(program, f, Some(owner), 1, |member| match on_value {
         true => {
-            member.kind == ItemKind::Field && visible(member) || member.has_self && callable(member)
+            member.kind == ItemKind::Field || member.has_self && callable(member)
         }
         false => member.kind == ItemKind::Method && !member.has_self && callable(member),
     });
@@ -738,7 +739,7 @@ fn main() {
         assert!(labels(source, "Key::").contains(&"Enter".to_string()));
         let map = labels(source, "    m.");
         assert!(map.contains(&"insert".to_string()) && map.contains(&"copy".to_string()));
-        assert!(!map.contains(&"entries".to_string()));
+        assert!(map.contains(&"entries".to_string()));
         assert!(!labels(source, "    p.").contains(&"copy".to_string()));
         let owner = "struct Owner { items: Vec<i32> }\nfn main() {\n    const o = Owner { items: Vec.new() };\n    o.\n}\n";
         assert!(labels(owner, "    o.").contains(&"copy".to_string()));
