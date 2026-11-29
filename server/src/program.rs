@@ -388,7 +388,10 @@ impl Program {
                         }
                         Ty::Value(f, self.files[f].module.items[item.owner?].name.clone())
                     }
-                    ItemKind::Const => Ty::Value(f, item.ty.clone()?),
+                    ItemKind::Const => match &item.ty {
+                        Some(ty) => Ty::Value(f, ty.clone()),
+                        None => self.type_of_in(f, item.value.as_ref()?, depth + 1)?,
+                    },
                     ItemKind::Field => self.on_receiver(f, i, item.ty.as_ref()?, receiver),
                     ItemKind::Fn | ItemKind::Method if called => {
                         ops = &ops[1..];
@@ -607,7 +610,7 @@ impl Program {
         depth: usize,
     ) -> Ty {
         let function = &self.files[f].module.items[item];
-        let Ty::Value(tf, written) = &ty else {
+        let Ty::Value(_, written) = &ty else {
             return ty;
         };
         if function.type_params.is_empty() {
@@ -634,7 +637,7 @@ impl Program {
         let substituted = substitute(written, &function.type_params, &args);
         match substituted == *written {
             true => ty,
-            false => Ty::Value(*tf, substituted),
+            false => Ty::Value(file, substituted),
         }
     }
 
@@ -701,6 +704,21 @@ impl Program {
                 Ty::Value(f, ty) => Some(Ty::Value(f, element(&ty)?)),
                 _ => None,
             },
+            Hint::Argument { callee, arg, param } => {
+                let Def::Item(f, function) = self.resolve_in(file, *callee, depth + 1)? else {
+                    return None;
+                };
+                let items = &self.files[f].module.items;
+                let written = items[function].params.get(*arg)?.split_once(':')?.1;
+                let ty = closure_params(written)?.get(*param)?.clone();
+                let owner = items[function]
+                    .owner
+                    .map_or(&[][..], |o| &items[o].type_params[..]);
+                let generic = items[function].type_params.iter().chain(owner);
+                let named =
+                    |p: &String| lex(&ty).iter().any(|t| &ty[t.span.start..t.span.end] == p);
+                (!generic.clone().any(named)).then_some(Ty::Value(f, ty))
+            }
             Hint::Part(whole, at) => match self.hint_type(file, whole, depth)? {
                 Ty::Value(f, ty) => Some(Ty::Value(f, part(&ty, *at)?)),
                 _ => None,
@@ -1044,6 +1062,24 @@ pub fn generic(ty: &str) -> (&str, Vec<&str>) {
     (base.trim(), args)
 }
 
+/// The parameter types of a function type `fn(A, B) R`.
+fn closure_params(ty: &str) -> Option<Vec<String>> {
+    let rest = ty.trim().strip_prefix("fn(")?;
+    let returned = closure_result(ty)?;
+    let inner = rest[..rest.len() - returned.len()]
+        .trim_end()
+        .strip_suffix(')')?;
+    let listed = format!("_<{inner}>");
+    Some(
+        generic(&listed)
+            .1
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
 /// What a function type `fn(..) R` returns, `R`.
 fn closure_result(ty: &str) -> Option<&str> {
     let rest = ty.trim().strip_prefix("fn(")?;
@@ -1206,6 +1242,9 @@ fn either<T>(lhs: T, rhs: T) T {}
 fn takes(given_list: &Vec<i64>) {}
 struct Wrap<T> { inner: T }
 fn make_any<T>() T {}
+fn apply(given_points: &Vec<Point>, each: fn(&Point) i32) i32 {}
+fn make_point() Point {}
+const ORIGIN = make_point();
 struct Other { fn len(self) i32 { return 0; } }
 fn find(points: &var Vec<Point>) Point? { return None; }
 fn main() {
@@ -1295,6 +1334,8 @@ fn main() {
     var zeros = [0; 4];
     var wrapped = Wrap { inner: txt };
     var anything = make_any();
+    var applied = apply(&points, fn(pt) pt.x);
+    var from_const = ORIGIN;
 }
 ";
 
@@ -1381,6 +1422,8 @@ fn main() {
             ("zeros", "var zeros: Array<i32, 4>"),
             ("wrapped", "var wrapped: Wrap<str>"),
             ("anything", "var anything"),
+            ("pt", "pt: &Point"),
+            ("from_const", "var from_const: Point"),
         ] {
             assert_eq!(shown(name), expected);
         }

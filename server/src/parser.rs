@@ -19,7 +19,7 @@ pub enum ItemKind {
 
 /// A declaration: an item of the file, or a field, method or variant of one.
 /// `params` are a function's parameters as written, or a variant's payload
-/// types, and `docs` the `//` lines right above it.
+/// types, `value` a constant's value, and `docs` the `//` lines right above it.
 #[derive(Debug)]
 pub struct Item {
     pub kind: ItemKind,
@@ -33,6 +33,7 @@ pub struct Item {
     pub params: Vec<String>,
     pub type_params: Vec<String>,
     pub has_self: bool,
+    pub value: Option<Chain>,
     pub docs: String,
 }
 
@@ -71,6 +72,11 @@ pub enum Hint {
         subject: Chain,
     },
     Part(Box<Hint>, usize),
+    Argument {
+        callee: usize,
+        arg: usize,
+        param: usize,
+    },
 }
 
 #[derive(Debug)]
@@ -211,6 +217,7 @@ pub fn parse(text: &str) -> Module {
         nesting: 0,
         imports_from: 0,
         elements: None,
+        argument: None,
     };
     parser.report_illegal();
     parser.program();
@@ -287,6 +294,7 @@ struct Parser<'a> {
     nesting: usize,
     imports_from: usize,
     elements: Option<Chain>,
+    argument: Option<(usize, usize)>,
 }
 
 impl Parser<'_> {
@@ -513,6 +521,7 @@ impl Parser<'_> {
             params: Vec::new(),
             type_params: Vec::new(),
             has_self: false,
+            value: None,
             docs: self.docs(start),
         });
         self.module.items.len() - 1
@@ -860,7 +869,7 @@ impl Parser<'_> {
         }
         self.module.items[item].decl = self.slice(start);
         self.expect("=")?;
-        self.expression()?;
+        self.module.items[item].value = Some(self.expression()?);
         self.expect(";")?;
         self.finish_item(item);
         Some(())
@@ -1414,10 +1423,13 @@ impl Parser<'_> {
 
     /// `fn(x: i32) i32 { body }` or `fn(x) x * 2`: its parameters are
     /// locals of its own scope, an element of the receiver when untyped in
-    /// a call to one of `CLOSURE_METHODS`.
+    /// a call to one of `CLOSURE_METHODS`, or else what the parameter of the
+    /// function it is passed to says.
     fn closure(&mut self) -> Option<Chain> {
         let start = self.span().start;
         let elements = self.elements.take();
+        let argument = self.argument.take();
+        let mut param = 0;
         let mut result = Chain::default();
         self.bump();
         self.scoped(start, |p| {
@@ -1428,8 +1440,12 @@ impl Parser<'_> {
                 let name = p.ident("parameter name")?;
                 let hint = match p.eat(":") {
                     true => Some(Hint::Written(p.ty()?)),
-                    false => elements.clone().map(Hint::Element),
+                    false => elements.clone().map(Hint::Element).or_else(|| {
+                        let (callee, arg) = argument?;
+                        Some(Hint::Argument { callee, arg, param })
+                    }),
                 };
+                param += 1;
                 let decl = p.slice(start);
                 p.declare(name, LocalKind::Param, decl, hint);
                 Some(())
@@ -1574,15 +1590,18 @@ impl Parser<'_> {
                     CLOSURE_METHODS.contains(&name).then(|| object.clone())
                 });
                 let mut args = Vec::new();
+                let callee = left.at.filter(|_| left.ops.is_empty());
                 self.delimited(|p| {
                     p.list(")", |p| {
                         let start = p.span().start;
                         p.elements = elements.clone();
+                        p.argument = callee.map(|callee| (callee, args.len()));
                         args.push((start, p.expression()?));
                         Some(())
                     })
                 })?;
                 self.elements = None;
+                self.argument = None;
                 if let (Some(callee), true) = (left.at, left.ops.is_empty()) {
                     self.module.calls.push((callee, args));
                 }
