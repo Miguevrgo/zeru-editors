@@ -280,9 +280,7 @@ fn members(program: &Program, file: usize, ty: Ty, offset: usize) -> Vec<Complet
         visible(member) && member.name != "drop" && !(shared && member.decl.contains("(var self"))
     };
     let mut found = items_of(program, f, Some(owner), 1, |member| match on_value {
-        true => {
-            member.kind == ItemKind::Field || member.has_self && callable(member)
-        }
+        true => member.kind == ItemKind::Field || member.has_self && callable(member),
         false => member.kind == ItemKind::Method && !member.has_self && callable(member),
     });
     let name = &program.files[f].module.items[owner].name;
