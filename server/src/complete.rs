@@ -737,7 +737,7 @@ fn main() {
         assert!(labels(source, "Key::").contains(&"Enter".to_string()));
         let map = labels(source, "    m.");
         assert!(map.contains(&"insert".to_string()) && map.contains(&"copy".to_string()));
-        assert!(map.contains(&"entries".to_string()));
+        assert!(map.contains(&"groups".to_string()));
         assert!(!labels(source, "    p.").contains(&"copy".to_string()));
         let owner = "struct Owner { items: Vec<i32> }\nfn main() {\n    const o = Owner { items: Vec.new() };\n    o.\n}\n";
         assert!(labels(owner, "    o.").contains(&"copy".to_string()));

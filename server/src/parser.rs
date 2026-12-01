@@ -228,7 +228,7 @@ const MAX_NESTING: usize = 256;
 
 /// The methods whose closure takes the receiver's elements, so an untyped
 /// parameter has their type.
-const CLOSURE_METHODS: [&str; 5] = ["map", "filter", "any", "all", "sort_by"];
+const CLOSURE_METHODS: [&str; 6] = ["map", "filter", "any", "all", "sort_by", "sort_by_key"];
 
 const ITEM_STARTS: [&str; 7] = ["fn", "struct", "enum", "trait", "const", "import", "pub"];
 

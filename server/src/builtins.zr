@@ -242,17 +242,29 @@ pub struct Vec<T> {
     // ```
     fn sort(var self) {}
 
-    // Sorts the elements in the order `order` gives: a negative number when
-    // its first element goes before its second.
+    // Sorts the elements in the order `before` gives: true when its first
+    // element goes before its second.
     //
     // # Examples
     //
     // ```zeru
     // var v: Vec<i32> = Vec[3, 1, 2];
-    // v.sort_by(fn(a, b) b - a);
+    // v.sort_by(fn(a, b) a > b);
     // println("{}", v); // [3, 2, 1]
     // ```
-    fn sort_by(var self, order: fn(T, T) i32) {}
+    fn sort_by(var self, before: fn(T, T) bool) {}
+
+    // Sorts the elements in ascending order of what `key` gives each one;
+    // a tuple key sorts by its first field, then the next on a tie.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var words = Vec["ccc", "a", "bb"];
+    // words.sort_by_key(fn(w) w.len());
+    // println("{}", words); // ["a", "bb", "ccc"]
+    // ```
+    fn sort_by_key<K: Ord>(var self, key: fn(T) K) {}
 
     // Exchanges the elements at `i` and `j`.
     //
@@ -395,6 +407,22 @@ pub struct Vec<T> {
     // ```
     fn sum(self) T {}
 
+    // Returns the elements multiplied, 1 when there are none.
+    //
+    // For numbers.
+    //
+    // # Panics
+    //
+    // When an integer result does not fit its type.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const sides: Vec<i64> = Vec[2, 3, 4];
+    // println("{}", sides.product()); // 24
+    // ```
+    fn product(self) T {}
+
     // Returns the smallest element, or None when there are none.
     //
     // For numbers.
@@ -500,6 +528,16 @@ struct Slice<T> {
     // ```
     fn sum(self) T {}
 
+    // Returns the elements multiplied, 1 when there are none.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v: Vec<i32> = Vec[1, 2, 3, 4];
+    // println("{}", v[1..].product()); // 24
+    // ```
+    fn product(self) T {}
+
     // Returns the smallest element, or None when there are none.
     //
     // # Examples
@@ -567,8 +605,13 @@ struct Slice<T> {
     // Sorts the elements of a `&var [T]` in ascending order.
     fn sort(var self) {}
 
-    // Sorts the elements of a `&var [T]` in the order `order` gives.
-    fn sort_by(var self, order: fn(T, T) i32) {}
+    // Sorts the elements of a `&var [T]` in the order `before` gives: true
+    // when its first element goes before its second.
+    fn sort_by(var self, before: fn(T, T) bool) {}
+
+    // Sorts the elements of a `&var [T]` in ascending order of what `key`
+    // gives each one.
+    fn sort_by_key<K: Ord>(var self, key: fn(T) K) {}
 
     // Exchanges the elements of a `&var [T]` at `i` and `j`.
     fn swap(var self, i: usize, j: usize) {}
