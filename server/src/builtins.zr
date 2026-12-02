@@ -337,8 +337,9 @@ pub struct Vec<T> {
     // ```
     fn dedup(var self) {}
 
-    // Returns views of the elements `n` at a time, the last one shorter when
-    // they do not divide evenly. Nothing is copied.
+    // Returns views of the elements `n` at a time, one after another without
+    // overlapping, the last one shorter when they do not divide evenly.
+    // Nothing is copied.
     //
     // # Panics
     //
@@ -356,9 +357,9 @@ pub struct Vec<T> {
     // ```
     fn chunks(self, n: usize) Vec<&[T]> {}
 
-    // Returns a view of every run of `n` elements next to each other, each
-    // starting one element after the one before; none when there are fewer
-    // than `n`. Nothing is copied.
+    // Returns a view of every run of `n` elements next to each other, which
+    // overlap: each starts one element after the one before. None when
+    // there are fewer than `n`. Nothing is copied.
     //
     // # Panics
     //
@@ -558,7 +559,8 @@ struct Slice<T> {
     // ```
     fn max(self) T? {}
 
-    // Returns a view of every run of `n` elements next to each other.
+    // Returns a view of every run of `n` elements next to each other, which
+    // overlap: each starts one element after the one before.
     //
     // # Panics
     //
@@ -572,7 +574,8 @@ struct Slice<T> {
     // ```
     fn windows(self, n: usize) Vec<&[T]> {}
 
-    // Returns views of the elements `n` at a time, the last one shorter.
+    // Returns views of the elements `n` at a time, one after another without
+    // overlapping, the last one shorter.
     //
     // # Panics
     //
@@ -750,11 +753,12 @@ pub struct String {
     // Removes each byte equal to the one before it.
     fn dedup(var self) {}
 
-    // Returns views of the bytes `n` at a time, the last one shorter when
-    // they do not divide evenly.
+    // Returns views of the bytes `n` at a time, one after another without
+    // overlapping, the last one shorter when they do not divide evenly.
     fn chunks(self, n: usize) Vec<&[u8]> {}
 
-    // Returns a view of every run of `n` bytes next to each other.
+    // Returns a view of every run of `n` bytes next to each other, which
+    // overlap: each starts one byte after the one before.
     fn windows(self, n: usize) Vec<&[u8]> {}
 
     // Returns the bytes added up, or 0 when there are none.
@@ -970,11 +974,24 @@ struct Str {
     // Returns the largest byte, or None when there are none.
     fn max(self) u8? {}
 
-    // Returns views of the bytes `n` at a time, the last one shorter when
-    // they do not divide evenly.
+    // Returns views of the bytes `n` at a time, one after another without
+    // overlapping, the last one shorter when they do not divide evenly.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "abcde".chunks(2)); // ["ab", "cd", "e"]
+    // ```
     fn chunks(self, n: usize) Vec<str> {}
 
-    // Returns a view of every run of `n` bytes next to each other.
+    // Returns a view of every run of `n` bytes next to each other, which
+    // overlap: each starts one byte after the one before.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "abcd".windows(2)); // ["ab", "bc", "cd"]
+    // ```
     fn windows(self, n: usize) Vec<str> {}
 }
 
