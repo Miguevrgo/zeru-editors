@@ -72,6 +72,9 @@ pub enum Hint {
         subject: Chain,
     },
     Part(Box<Hint>, usize),
+    /// The counter of `for i in a..b` with both ends written as numbers,
+    /// typed by its first use that says a type, else as the end.
+    Counter(Chain),
     Argument {
         callee: usize,
         arg: usize,
@@ -1082,9 +1085,10 @@ impl Parser<'_> {
             let hint = match p.eat("..") || p.eat("..=") {
                 true => {
                     let end = p.condition()?;
-                    match walked.is_number() {
-                        true => Hint::Value(end),
-                        false => Hint::Value(walked),
+                    match (walked.is_number(), end.is_number()) {
+                        (true, true) => Hint::Counter(end),
+                        (true, false) => Hint::Value(end),
+                        _ => Hint::Value(walked),
                     }
                 }
                 false => Hint::Element(walked),

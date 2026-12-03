@@ -648,8 +648,45 @@ impl Program {
     /// walked by a `for`, or taken out of a payload by a pattern.
     pub fn local_type(&self, file: usize, local: usize, depth: usize) -> Option<Ty> {
         let hint = self.files[file].module.locals[local].hint.as_ref()?;
+        if let Hint::Counter(_) = hint
+            && let Some(ty) = self.counter_use(file, local, depth)
+        {
+            return Some(ty);
+        }
         let ty = self.hint_type(file, hint, depth)?;
         Some(self.first_use(file, local, &ty, depth).unwrap_or(ty))
+    }
+
+    /// The integer type the first call after the counter `local` that is
+    /// given it whole asks for, as `v.push(i)` on a `Vec<i64>`.
+    fn counter_use(&self, file: usize, local: usize, depth: usize) -> Option<Ty> {
+        let module = &self.files[file].module;
+        let declared = module.locals[local].span.end;
+        let whole = |arg: &Chain| {
+            arg.ops.is_empty()
+                && arg.at.and_then(|at| self.resolve_in(file, at, depth + 1))
+                    == Some(Def::Local(file, local))
+        };
+        module
+            .calls
+            .iter()
+            .filter(|(callee, _)| module.uses[*callee].span.start > declared)
+            .find_map(|(callee, given)| {
+                let at = given.iter().position(|(_, arg)| whole(arg))?;
+                let Def::Item(f, function) = self.resolve_in(file, *callee, depth + 1)? else {
+                    return None;
+                };
+                let params = &self.files[f].module.items[function].params;
+                let param = params.get(at)?.split_once(':')?.1.trim();
+                let receiver = match &module.uses[*callee].kind {
+                    UseKind::Member { object, .. } => self.type_of_in(file, object, depth + 1),
+                    _ => None,
+                };
+                let Ty::Value(f, ty) = self.on_receiver(f, function, param, receiver) else {
+                    return None;
+                };
+                INTEGERS.contains(&ty.as_str()).then_some(Ty::Value(f, ty))
+            })
     }
 
     /// For `var x = T.new()`, whose `ty` still names `T`'s own parameters:
@@ -702,7 +739,7 @@ impl Program {
     fn hint_type(&self, file: usize, hint: &Hint, depth: usize) -> Option<Ty> {
         match hint {
             Hint::Written(ty) => Some(Ty::Value(file, ty.clone())),
-            Hint::Value(chain) => self.type_of_in(file, chain, depth),
+            Hint::Value(chain) | Hint::Counter(chain) => self.type_of_in(file, chain, depth),
             Hint::Element(chain) => match self.type_of_in(file, chain, depth)? {
                 Ty::Value(f, ty) => Some(Ty::Value(f, element(&ty)?)),
                 _ => None,
@@ -1285,6 +1322,8 @@ fn main() {
     var e = find(&var points)!;
     for p in &points { p.x; }
     for i in 0..3 { }
+    var wides: Vec<i64> = Vec.new();
+    for pushed in 0..3 { wides.push(pushed); }
     for k, item in points { }
     var m: Map<i64, Point> = make();
     var f = m.get(1);
@@ -1388,6 +1427,7 @@ fn main() {
             ("e", "var e: Point"),
             ("p", "p: Point"),
             ("i", "i: i32"),
+            ("pushed", "pushed: i64"),
             ("k", "k: usize"),
             ("item", "item: Point"),
             ("f", "var f: (&Point)?"),
