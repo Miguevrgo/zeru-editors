@@ -380,6 +380,41 @@ pub struct Vec<T> {
     // ```
     fn windows(self, n: usize) Vec<&[T]> {}
 
+    // Returns every choice of `k` elements, each taken at most once and
+    // kept in the order they are in; none when there are fewer than `k`. A
+    // `for` that does not change the list makes no Vec of every choice: its
+    // variable is one buffer rewritten each turn, and `copy()` keeps it.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v: Vec<str> = Vec["A", "B", "C"];
+    // println("{}", v.combinations(2)); // [["A", "B"], ["A", "C"], ["B", "C"]]
+    // ```
+    fn combinations(self, k: usize) Vec<Vec<T>> {}
+
+    // Returns every choice of `k` elements as `combinations` does, but each
+    // may be taken more than once.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v: Vec<str> = Vec["A", "B"];
+    // println("{}", v.combinations_with_replacement(2)); // [["A", "A"], ["A", "B"], ["B", "B"]]
+    // ```
+    fn combinations_with_replacement(self, k: usize) Vec<Vec<T>> {}
+
+    // Returns every order of `k` different elements, by their positions;
+    // none when there are fewer than `k`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v: Vec<str> = Vec["A", "B"];
+    // println("{}", v.permutations(2)); // [["A", "B"], ["B", "A"]]
+    // ```
+    fn permutations(self, k: usize) Vec<Vec<T>> {}
+
     // Returns whether an element equals `value`.
     //
     // Takes O(n) time, looking at each element in turn.
@@ -574,6 +609,20 @@ struct Slice<T> {
     // ```
     fn windows(self, n: usize) Vec<&[T]> {}
 
+    // Returns every choice of `k` elements, each taken at most once and
+    // kept in the order they are in; none when there are fewer than `k`. A
+    // `for` that does not change the list makes no Vec of every choice: its
+    // variable is one buffer rewritten each turn, and `copy()` keeps it.
+    fn combinations(self, k: usize) Vec<Vec<T>> {}
+
+    // Returns every choice of `k` elements as `combinations` does, but each
+    // may be taken more than once.
+    fn combinations_with_replacement(self, k: usize) Vec<Vec<T>> {}
+
+    // Returns every order of `k` different elements, by their positions;
+    // none when there are fewer than `k`.
+    fn permutations(self, k: usize) Vec<Vec<T>> {}
+
     // Returns views of the elements `n` at a time, one after another without
     // overlapping, the last one shorter.
     //
@@ -760,6 +809,20 @@ pub struct String {
     // Returns a view of every run of `n` bytes next to each other, which
     // overlap: each starts one byte after the one before.
     fn windows(self, n: usize) Vec<&[u8]> {}
+
+    // Returns every choice of `k` bytes, each taken at most once and
+    // kept in the order they are in; none when there are fewer than `k`. A
+    // `for` that does not change the list makes no Vec of every choice: its
+    // variable is one buffer rewritten each turn, and `copy()` keeps it.
+    fn combinations(self, k: usize) Vec<String> {}
+
+    // Returns every choice of `k` bytes as `combinations` does, but each
+    // may be taken more than once.
+    fn combinations_with_replacement(self, k: usize) Vec<String> {}
+
+    // Returns every order of `k` different bytes, by their positions;
+    // none when there are fewer than `k`.
+    fn permutations(self, k: usize) Vec<String> {}
 
     // Returns the bytes added up, or 0 when there are none.
     fn sum(self) u8 {}
@@ -993,6 +1056,26 @@ struct Str {
     // println("{}", "abcd".windows(2)); // ["ab", "bc", "cd"]
     // ```
     fn windows(self, n: usize) Vec<str> {}
+
+    // Returns every choice of `k` bytes, each taken at most once and
+    // kept in the order they are in; none when there are fewer than `k`. A
+    // `for` that does not change the list makes no Vec of every choice: its
+    // variable is one buffer rewritten each turn, and `copy()` keeps it.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "abc".combinations(2)); // ["ab", "ac", "bc"]
+    // ```
+    fn combinations(self, k: usize) Vec<String> {}
+
+    // Returns every choice of `k` bytes as `combinations` does, but each
+    // may be taken more than once.
+    fn combinations_with_replacement(self, k: usize) Vec<String> {}
+
+    // Returns every order of `k` different bytes, by their positions;
+    // none when there are fewer than `k`.
+    fn permutations(self, k: usize) Vec<String> {}
 }
 
 // `T?`: a value of type `T`, or None.
