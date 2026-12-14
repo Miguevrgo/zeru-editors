@@ -3,6 +3,17 @@ if vim.fn.has("nvim-0.11") == 0 then return end
 local api = vim.api
 local ns = api.nvim_create_namespace("zeru.docs")
 
+local colors = {
+  zeruKeyword = "Keyword",
+  zeruCommentLine = "Comment",
+  zeruCommentBlock = "Comment",
+  zeruString = "String",
+  zeruRawString = "String",
+  zeruChar = "String",
+  zeruEscape = "String",
+  zeruFormat = "String",
+}
+
 -- Markdown's Tree-sitter highlight covers Vim syntax, so lift the token
 -- colors above it without changing the Markdown buffer's syntax.
 local function highlight(buf)
@@ -24,18 +35,21 @@ local function highlight(buf)
   api.nvim_buf_set_lines(tmp, 0, -1, false, code)
   api.nvim_buf_call(tmp, function()
     vim.cmd.runtime("syntax/zeru.vim")
-    vim.cmd([[syntax match Function /\<\h\w*\ze(/]])
     for i, line in ipairs(code) do
-      local start, group = 0, 0
+      local start, group = 0, nil
       for col = 0, #line do
-        local id = vim.fn.synID(i, col + 1, 1)
-        if id ~= group then
-          if group ~= 0 then
+        local color
+        if col < #line then
+          local name = vim.fn.synIDattr(vim.fn.synID(i, col + 1, 1), "name")
+          color = colors[name] or "NormalFloat"
+        end
+        if color ~= group then
+          if group then
             api.nvim_buf_set_extmark(buf, ns, rows[i], start, {
-              end_col = col, hl_group = vim.fn.synIDattr(group, "name"), priority = 110,
+              end_col = col, hl_group = group, priority = 110,
             })
           end
-          start, group = col, id
+          start, group = col, color
         end
       end
     end
