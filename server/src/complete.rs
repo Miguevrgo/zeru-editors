@@ -369,9 +369,9 @@ fn names(program: &Program, file: usize, offset: usize) -> Vec<CompletionItem> {
     found
 }
 
-/// The std modules `file` does not import, and the public types and
-/// functions it does not import from them, each adding its import when
-/// accepted.
+/// The std modules with functions `file` does not import, and the public
+/// types and functions it does not import from them, each adding its import
+/// when accepted. A module of types alone is used through them, never by name.
 fn importable(program: &Program, file: usize) -> Vec<CompletionItem> {
     let Some(std) = program
         .prelude
@@ -395,7 +395,11 @@ fn importable(program: &Program, file: usize) -> Vec<CompletionItem> {
             .filter(|(_, target)| **target == Some(f))
             .map(|(import, _)| import)
             .collect();
-        if imported.is_empty() {
+        let items = &module.module.items;
+        let functions = items
+            .iter()
+            .any(|item| item.owner.is_none() && item.is_pub && item.kind == ItemKind::Fn);
+        if imported.is_empty() && functions {
             let mut item = declared(program, Def::Module(f), 4);
             item.additional_text_edits = Some(vec![import_edit(&source.text, &path, None)]);
             found.push(item);
@@ -779,6 +783,7 @@ fn main() {
         let values = complete("fn main() {\n    var x = \n}\n", "= ");
         assert!(values.iter().any(|item| item.label == "main"));
         assert_eq!(edit(&values, "math"), (0, 0, "import std.math;\n".into()));
+        assert!(!values.iter().any(|item| item.label == "hashmap"));
         let source = "import std.collections.hashmap::{};\nfn main() { var m: Ha }\n";
         assert_eq!(
             edit(&complete(source, ": Ha"), "HashMap"),
