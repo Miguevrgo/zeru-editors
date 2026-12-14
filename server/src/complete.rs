@@ -164,7 +164,7 @@ fn entry(label: &str, kind: CompletionItemKind, group: u8) -> CompletionItem {
 }
 
 /// The completion of what `def` names: its parameters or type beside the
-/// label, its signature and docs, and for a function a snippet with a
+/// label, its signature and doc comment, and for a function a snippet with a
 /// placeholder per parameter.
 fn declared(program: &Program, def: Def, group: u8) -> CompletionItem {
     let (label, kind, params, ty) = match def {
@@ -211,10 +211,16 @@ fn declared(program: &Program, def: Def, group: u8) -> CompletionItem {
     };
     let mut item = entry(label, kind, group);
     item.detail = Some(program.describe(def));
-    item.documentation = Some(Documentation::MarkupContent(MarkupContent {
-        kind: MarkupKind::Markdown,
-        value: program.markdown(def),
-    }));
+    // Only the doc comment: `detail` already carries the signature.
+    if let Def::Item(f, at) = def {
+        let docs = &program.files[f].module.items[at].docs;
+        item.documentation = (!docs.is_empty()).then(|| {
+            Documentation::MarkupContent(MarkupContent {
+                kind: MarkupKind::Markdown,
+                value: docs.clone(),
+            })
+        });
+    }
     item.label_details = Some(CompletionItemLabelDetails {
         detail: params.map(|params| format!("({})", params.join(", "))),
         description: ty,
@@ -717,7 +723,7 @@ fn main() {
         let Some(Documentation::MarkupContent(docs)) = &push.documentation else {
             panic!("push has no documentation");
         };
-        assert!(docs.value.contains("Vec\nfn push(var self, value: T)"));
+        assert!(docs.value.starts_with("Adds `value` at the end"));
         let len = found.iter().find(|item| item.label == "len").unwrap();
         assert_eq!(len.insert_text.as_deref(), Some("len()$0"));
         let description = len

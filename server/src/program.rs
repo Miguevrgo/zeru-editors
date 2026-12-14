@@ -968,7 +968,7 @@ impl Program {
         found
     }
 
-    /// `def` as hover and completion document it: its owner and declaration
+    /// `def` as hover documents it: its owner and declaration
     /// in a code block, then its doc comment.
     pub fn markdown(&self, def: Def) -> String {
         let mut code = self.describe(def);
