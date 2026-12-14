@@ -142,10 +142,8 @@ pub struct Vec<T> {
     // ```
     fn insert(var self, index: usize, value: T) {}
 
-    // Removes the element at `index` and returns it, moving the elements
-    // after it one place down.
-    //
-    // Takes O(n) time; `pop` removes the last element in O(1).
+    // Returns the element at `index` and fills the gap with the last
+    // element in O(1). This can change the order.
     //
     // # Panics
     //
@@ -156,7 +154,7 @@ pub struct Vec<T> {
     // ```zeru
     // var v: Vec<i32> = Vec[10, 20, 30];
     // println("{}", v.remove(0)); // 10
-    // println("{} {}", v.len(), v[0]); // 2 20
+    // println("{} {}", v.len(), v[0]); // 2 30
     // ```
     fn remove(var self, index: usize) T {}
 
@@ -427,6 +425,17 @@ pub struct Vec<T> {
     // ```
     fn contains(self, value: T) bool {}
 
+    // Returns the first index of `value`, or `None`, in O(log n).
+    // The elements must be sorted in ascending order.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[1, 2, 2, 4];
+    // println("{}", v.binary_search(2).unwrap()); // 1
+    // ```
+    fn binary_search(self, value: T) usize? {}
+
     // Returns the elements added up, or 0 when there are none.
     //
     // For numbers.
@@ -581,6 +590,17 @@ struct Slice<T> {
     // println("{}", v[1..].contains(1)); // false
     // ```
     fn contains(self, value: T) bool {}
+
+    // Returns the first index of `value`, or `None`, in O(log n).
+    // The elements must be sorted in ascending order.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[1, 2, 2, 4];
+    // println("{}", v.binary_search(2).unwrap()); // 1
+    // ```
+    fn binary_search(self, value: T) usize? {}
 
     // Returns the elements added up, 0 when there are none.
     //
@@ -1027,7 +1047,8 @@ pub struct String {
     // ```
     fn insert(var self, index: usize, byte: u8) {}
 
-    // Returns the byte at `index` and shifts later bytes to the left.
+    // Returns the byte at `index` and fills the gap with the last byte
+    // in O(1). This can change the order and break UTF-8 sequences.
     //
     // # Panics
     //
@@ -1037,7 +1058,8 @@ pub struct String {
     //
     // ```zeru
     // var s = String.from("abc");
-    // println("{}", s.remove(1)); // 98
+    // println("{}", s.remove(0)); // 97
+    // println("{}", s); // cb
     // ```
     fn remove(var self, index: usize) u8 {}
 
@@ -1280,6 +1302,28 @@ pub struct String {
     // ```
     fn trim(self) str {}
 
+    // Returns a new String with ASCII letters in lowercase.
+    // All other bytes are unchanged.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("Zeru");
+    // println("{}", s.to_lowercase()); // zeru
+    // ```
+    fn to_lowercase(self) String {}
+
+    // Returns a new String with ASCII letters in uppercase.
+    // All other bytes are unchanged.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("Zeru");
+    // println("{}", s.to_uppercase()); // ZERU
+    // ```
+    fn to_uppercase(self) String {}
+
     // Returns whether it begins with `prefix`.
     //
     // # Examples
@@ -1448,6 +1492,28 @@ struct Str {
     // println("[{}]", "  hi there \n".trim()); // [hi there]
     // ```
     fn trim(self) str {}
+
+    // Returns a new String with ASCII letters in lowercase.
+    // All other bytes are unchanged.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = "Zeru";
+    // println("{}", s.to_lowercase()); // zeru
+    // ```
+    fn to_lowercase(self) String {}
+
+    // Returns a new String with ASCII letters in uppercase.
+    // All other bytes are unchanged.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = "Zeru";
+    // println("{}", s.to_uppercase()); // ZERU
+    // ```
+    fn to_uppercase(self) String {}
 
     // Returns whether the text begins with `prefix`.
     //
