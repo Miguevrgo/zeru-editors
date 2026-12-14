@@ -504,9 +504,23 @@ pub struct Vec<T> {
     fn filter(self, keep: fn(T) bool) Vec<T> {}
 
     // Returns whether `f` accepts some element.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[0, 3, 1, 2];
+    // println("{}", v.any(fn(x) x == 2)); // true
+    // ```
     fn any(self, f: fn(T) bool) bool {}
 
     // Returns whether `f` accepts every element; true when there are none.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[0, 3, 1, 2];
+    // println("{}", v.all(fn(x) x > 0)); // false
+    // ```
     fn all(self, f: fn(T) bool) bool {}
 
     // Returns a String of the parts with `sep` between each two, for a
@@ -539,9 +553,23 @@ pub struct Vec<T> {
 // ```
 struct Slice<T> {
     // Returns the number of elements.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[0, 3, 1, 2];
+    // println("{}", v[1..].len()); // 3
+    // ```
     fn len(self) usize {}
 
     // Returns whether there are no elements.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[0, 3, 1, 2];
+    // println("{}", v[1..].is_empty()); // false
+    // ```
     fn is_empty(self) bool {}
 
     // Returns whether an element equals `value`.
@@ -613,14 +641,35 @@ struct Slice<T> {
     // kept in the order they are in; none when there are fewer than `k`. A
     // `for` that does not change the list makes no Vec of every choice: its
     // variable is one buffer rewritten each turn, and `copy()` keeps it.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[0, 3, 1, 2];
+    // println("{}", v[1..].combinations(2)); // [[3, 1], [3, 2], [1, 2]]
+    // ```
     fn combinations(self, k: usize) Vec<Vec<T>> {}
 
     // Returns every choice of `k` elements as `combinations` does, but each
     // may be taken more than once.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[0, 3, 1, 2];
+    // println("{}", v[1..].combinations_with_replacement(2)); // [[3, 3], [3, 1], [3, 2], [1, 1], [1, 2], [2, 2]]
+    // ```
     fn combinations_with_replacement(self, k: usize) Vec<Vec<T>> {}
 
     // Returns every order of `k` different elements, by their positions;
     // none when there are fewer than `k`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[0, 3, 1, 2];
+    // println("{}", v[1..].permutations(2)); // [[3, 1], [3, 2], [1, 3], [1, 2], [2, 3], [2, 1]]
+    // ```
     fn permutations(self, k: usize) Vec<Vec<T>> {}
 
     // Returns views of the elements `n` at a time, one after another without
@@ -639,44 +688,135 @@ struct Slice<T> {
     fn chunks(self, n: usize) Vec<&[T]> {}
 
     // Returns a new Vec of what `f` returns for each element.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[0, 3, 1, 2];
+    // println("{}", v[1..].map(fn(x) x * 2)); // [6, 2, 4]
+    // ```
     fn map<U>(self, f: fn(T) U) Vec<U> {}
 
     // Returns a new Vec with a copy of each element `keep` accepts.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[0, 3, 1, 2];
+    // println("{}", v[1..].filter(fn(x) x > 1)); // [3, 2]
+    // ```
     fn filter(self, keep: fn(T) bool) Vec<T> {}
 
     // Returns whether `f` accepts some element.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[0, 3, 1, 2];
+    // println("{}", v[1..].any(fn(x) x == 2)); // true
+    // ```
     fn any(self, f: fn(T) bool) bool {}
 
     // Returns whether `f` accepts every element; true when there are none.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[0, 3, 1, 2];
+    // println("{}", v[1..].all(fn(x) x > 0)); // true
+    // ```
     fn all(self, f: fn(T) bool) bool {}
 
     // Returns a String of the parts with `sep` between each two, for a
     // `&[str]`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec["root", "src", "main.zr"];
+    // println("{}", v[1..].join("/")); // src/main.zr
+    // ```
     fn join(self, sep: str) String {}
 
     // Sorts the elements of a `&var [T]` in ascending order.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var v = Vec[0, 3, 1, 2];
+    // (&var v[1..]).sort();
+    // println("{}", v); // [0, 1, 2, 3]
+    // ```
     fn sort(var self) {}
 
     // Sorts the elements of a `&var [T]` in the order `before` gives: true
     // when its first element goes before its second.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var v = Vec[0, 3, 1, 2];
+    // (&var v[1..]).sort_by(fn(a, b) a > b);
+    // println("{}", v); // [0, 3, 2, 1]
+    // ```
     fn sort_by(var self, before: fn(T, T) bool) {}
 
     // Sorts the elements of a `&var [T]` in ascending order of what `key`
     // gives each one.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var v = Vec["a", "bbb", "cc"];
+    // (&var v[1..]).sort_by_key(fn(x) x.len());
+    // println("{}", v); // ["a", "cc", "bbb"]
+    // ```
     fn sort_by_key<K: Ord>(var self, key: fn(T) K) {}
 
     // Exchanges the elements of a `&var [T]` at `i` and `j`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var v = Vec[0, 3, 1, 2];
+    // (&var v[1..]).swap(0, 1);
+    // println("{}", v); // [0, 1, 3, 2]
+    // ```
     fn swap(var self, i: usize, j: usize) {}
 
     // Puts the elements of a `&var [T]` in the opposite order.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var v = Vec[0, 3, 1, 2];
+    // (&var v[1..]).reverse();
+    // println("{}", v); // [0, 2, 1, 3]
+    // ```
     fn reverse(var self) {}
 
     // Moves every element of a `&var [T]` `n` places to the left, those that
     // fall off the start coming back at the end.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var v = Vec[0, 3, 1, 2];
+    // (&var v[1..]).rotate_left(1);
+    // println("{}", v); // [0, 1, 2, 3]
+    // ```
     fn rotate_left(var self, n: usize) {}
 
     // Moves every element of a `&var [T]` `n` places to the right, those
     // that fall off the end coming back at the start.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var v = Vec[0, 3, 1, 2];
+    // (&var v[1..]).rotate_right(1);
+    // println("{}", v); // [0, 2, 3, 1]
+    // ```
     fn rotate_right(var self, n: usize) {}
 }
 
@@ -691,23 +831,65 @@ struct Slice<T> {
 // ```
 struct Int<T> {
     // Returns how many of its bits are 1.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const bits: u8 = 0b00100110;
+    // println("{}", bits.count_ones()); // 3
+    // ```
     fn count_ones(self) usize {}
 
     // Returns how many 0 bits come before its highest 1 bit.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const bits: u8 = 0b00100110;
+    // println("{}", bits.leading_zeros()); // 2
+    // ```
     fn leading_zeros(self) usize {}
 
     // Returns how many 0 bits come after its lowest 1 bit.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const bits: u8 = 0b00100110;
+    // println("{}", bits.trailing_zeros()); // 1
+    // ```
     fn trailing_zeros(self) usize {}
 
     // Returns it with its bits moved `n` places to the left, those that fall
     // off the top coming back at the bottom.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const bits: u8 = 0b00100110;
+    // println("{}", bits.rotate_left(1)); // 76
+    // ```
     fn rotate_left(self, n: usize) T {}
 
     // Returns it with its bits moved `n` places to the right, those that
     // fall off the bottom coming back at the top.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const bits: u8 = 0b00100110;
+    // println("{}", bits.rotate_right(1)); // 19
+    // ```
     fn rotate_right(self, n: usize) T {}
 
     // Returns it with its bytes in the opposite order.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const bits: u16 = 0x0102;
+    // println("{}", bits.swap_bytes()); // 513
+    // ```
     fn swap_bytes(self) T {}
 }
 
@@ -728,6 +910,12 @@ struct Int<T> {
 // ```
 pub struct String {
     // Returns an empty String; it allocates nothing until text is added.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", String.new().is_empty()); // true
+    // ```
     fn new() String {}
 
     // Returns a String holding a copy of `text`.
@@ -753,130 +941,439 @@ pub struct String {
     fn extend(var self, other: str) {}
 
     // Adds one byte at the end, as `'a'`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var s = String.from("cab");
+    // s.push('!');
+    // println("{}", s); // cab!
+    // ```
     fn push(var self, byte: u8) {}
 
     // Removes all the text, keeping the memory for new text.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var s = String.from("cab");
+    // s.clear();
+    // println("{}", s.is_empty()); // true
+    // ```
     fn clear(var self) {}
 
     // Returns an empty String with room for `capacity` bytes.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", String.with_capacity(16).len()); // 0
+    // ```
     fn with_capacity(capacity: usize) String {}
 
     // Returns how many bytes fit before it grows.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", String.with_capacity(16).capacity() >= 16); // true
+    // ```
     fn capacity(self) usize {}
 
     // Makes room for `additional` more bytes.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var s = String.from("cab");
+    // s.reserve(8);
+    // println("{}", s.capacity() >= 11); // true
+    // ```
     fn reserve(var self, additional: usize) {}
 
     // Gives back the memory it does not use.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var s = String.from("cab");
+    // s.shrink_to_fit();
+    // println("{}", s); // cab
+    // ```
     fn shrink_to_fit(var self) {}
 
     // Removes and returns the last byte, or None when empty.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var s = String.from("abc");
+    // println("{}", s.pop()); // 99
+    // ```
     fn pop(var self) u8? {}
 
-    // Puts `byte` at `index`, moving the rest one place on.
+    // Inserts `byte` at `index`, shifting later bytes to the right.
+    //
+    // # Panics
+    //
+    // Panics if `index > len()`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var s = String.from("cab");
+    // s.insert(1, 'x');
+    // println("{}", s); // cxab
+    // ```
     fn insert(var self, index: usize, byte: u8) {}
 
-    // Removes and returns the byte at `index`.
+    // Returns the byte at `index` and shifts later bytes to the left.
+    //
+    // # Panics
+    //
+    // Panics if `index >= len()`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var s = String.from("abc");
+    // println("{}", s.remove(1)); // 98
+    // ```
     fn remove(var self, index: usize) u8 {}
 
-    // Returns the byte at `index`, or None past the end.
+    // Returns a reference to the byte at `index`, or `None` if `index >= len()`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("abc");
+    // println("{}", s.get(1)); // 98
+    // ```
     fn get(self, index: usize) (&u8)? {}
 
     // Sorts the bytes from smallest to largest.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var s = String.from("cab");
+    // s.sort();
+    // println("{}", s); // abc
+    // ```
     fn sort(var self) {}
 
     // Exchanges the bytes at `i` and `j`.
+    //
+    // # Panics
+    //
+    // Panics if either index is out of bounds.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var s = String.from("cab");
+    // s.swap(0, 2);
+    // println("{}", s); // bac
+    // ```
     fn swap(var self, i: usize, j: usize) {}
 
     // Puts the bytes in the opposite order.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var s = String.from("cab");
+    // s.reverse();
+    // println("{}", s); // bac
+    // ```
     fn reverse(var self) {}
 
     // Moves every byte `n` places to the left; those that fall off the start
     // come back at the end.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var s = String.from("cab");
+    // s.rotate_left(1);
+    // println("{}", s); // abc
+    // ```
     fn rotate_left(var self, n: usize) {}
 
     // Moves every byte `n` places to the right; those that fall off the end
     // come back at the start.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var s = String.from("cab");
+    // s.rotate_right(1);
+    // println("{}", s); // bca
+    // ```
     fn rotate_right(var self, n: usize) {}
 
-    // Removes each byte equal to the one before it.
+    // Removes consecutive duplicate bytes. Equal bytes separated by other
+    // bytes are preserved.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // var s = String.from("aabba");
+    // s.dedup();
+    // println("{}", s); // aba
+    // ```
     fn dedup(var self) {}
 
     // Returns views of the bytes `n` at a time, one after another without
     // overlapping, the last one shorter when they do not divide evenly.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("abc");
+    // println("{}", s.chunks(2)); // ["ab", "c"]
+    // ```
     fn chunks(self, n: usize) Vec<&[u8]> {}
 
     // Returns a view of every run of `n` bytes next to each other, which
     // overlap: each starts one byte after the one before.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("abc");
+    // println("{}", s.windows(2)); // ["ab", "bc"]
+    // ```
     fn windows(self, n: usize) Vec<&[u8]> {}
 
     // Returns every choice of `k` bytes, each taken at most once and
     // kept in the order they are in; none when there are fewer than `k`. A
     // `for` that does not change the list makes no Vec of every choice: its
     // variable is one buffer rewritten each turn, and `copy()` keeps it.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("abc");
+    // println("{}", s.combinations(2)); // ["ab", "ac", "bc"]
+    // ```
     fn combinations(self, k: usize) Vec<String> {}
 
     // Returns every choice of `k` bytes as `combinations` does, but each
     // may be taken more than once.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("ab");
+    // println("{}", s.combinations_with_replacement(2)); // ["aa", "ab", "bb"]
+    // ```
     fn combinations_with_replacement(self, k: usize) Vec<String> {}
 
     // Returns every order of `k` different bytes, by their positions;
     // none when there are fewer than `k`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("ab");
+    // println("{}", s.permutations(2)); // ["ab", "ba"]
+    // ```
     fn permutations(self, k: usize) Vec<String> {}
 
     // Returns the bytes added up, or 0 when there are none.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("AB");
+    // println("{}", s.sum()); // 131
+    // ```
     fn sum(self) u8 {}
 
     // Returns the smallest byte, or None when there are none.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("abc");
+    // println("{}", s.min()); // 97
+    // ```
     fn min(self) u8? {}
 
     // Returns the largest byte, or None when there are none.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("abc");
+    // println("{}", s.max()); // 99
+    // ```
     fn max(self) u8? {}
 
     // Returns the length in bytes.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("é");
+    // println("{}", s.len()); // 2
+    // ```
     fn len(self) usize {}
 
     // Returns whether it holds no text.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("abc");
+    // println("{}", s.is_empty()); // false
+    // ```
     fn is_empty(self) bool {}
 
     // A second String holding a copy of the text.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("abc");
+    // println("{}", s.copy()); // abc
+    // ```
     fn copy(self) String {}
 
-    // The parts between each `sep`, or the words with no `sep`, as
-    // `str.split` gives them.
+    // Returns views into the original text, without copying the bytes.
+    //
+    // With `sep`, leading, trailing and consecutive separators produce
+    // empty parts. An empty separator returns the whole text as one part.
+    //
+    // Without `sep`, runs of spaces, tabs and line breaks separate words.
+    // The result contains no empty parts.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("a,,b,");
+    // println("{}", s.split(",")); // ["a", "", "b", ""]
+    // const words = String.from("  one   two ");
+    // println("{}", words.split()); // ["one", "two"]
+    // ```
     fn split(self, sep: str) Vec<str> {}
 
-    // The lines, as `str.lines` gives them.
+    // Returns views of the lines without their `\n` or `\r\n` endings.
+    // A final line break adds no extra line.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("a\r\nb\n");
+    // println("{}", s.lines()); // ["a", "b"]
+    // ```
     fn lines(self) Vec<str> {}
 
     // The text without spaces, tabs and line breaks at either end.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("  abc  ");
+    // println("{}", s.trim()); // abc
+    // ```
     fn trim(self) str {}
 
     // Returns whether it begins with `prefix`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("abc");
+    // println("{}", s.starts_with("ab")); // true
+    // ```
     fn starts_with(self, prefix: str) bool {}
 
     // Returns whether it ends with `suffix`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("abc");
+    // println("{}", s.ends_with("bc")); // true
+    // ```
     fn ends_with(self, suffix: str) bool {}
 
     // Returns whether `t` appears in it.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("abc");
+    // println("{}", s.contains("b")); // true
+    // ```
     fn contains(self, t: str) bool {}
 
-    // The byte where `t` first starts, as `str.find` gives it.
+    // Returns the first byte offset of `t`, or `None` if it is absent.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("abc");
+    // println("{}", s.find("b")); // 1
+    // ```
     fn find(self, t: str) usize? {}
 
-    // The number it spells, as `str.parse` reads it.
+    // Parses the entire string as a number of type `T` (default `i32`).
+    // Use `trim()` first to allow surrounding whitespace.
+    //
+    // # Errors
+    //
+    // Returns `EINVAL` (22) for invalid input or `ERANGE` (34) when the
+    // number is outside the range of `T`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("42");
+    // println("{}", s.parse().unwrap()); // 42
+    // ```
     fn parse<T>(self) T! {}
 
-    // A new Vec of what `f` returns for each byte, as `str.map` gives.
+    // Returns a new `Vec` with the result of applying `f` to each byte.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("123");
+    // println("{}", s.map(fn(c) (c - '0') as i32)); // [1, 2, 3]
+    // ```
     fn map<U>(self, f: fn(u8) U) Vec<U> {}
 
-    // The bytes `keep` accepts, as `str.filter` gives them.
+    // Returns a new `String` containing the bytes that pass `keep`, in order.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("a-b");
+    // println("{}", s.filter(fn(c) c != '-')); // ab
+    // ```
     fn filter(self, keep: fn(u8) bool) String {}
 
     // Whether `f` accepts some byte.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("abc");
+    // println("{}", s.any(fn(c) c == 'b')); // true
+    // ```
     fn any(self, f: fn(u8) bool) bool {}
 
     // Whether `f` accepts every byte; true when there are none.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const s = String.from("abc");
+    // println("{}", s.all(fn(c) c != ' ')); // true
+    // ```
     fn all(self, f: fn(u8) bool) bool {}
 }
 
@@ -896,6 +1393,12 @@ pub struct String {
 // ```
 struct Str {
     // Returns the length in bytes.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "é".len()); // 2
+    // ```
     fn len(self) usize {}
 
     // Returns whether the text has no bytes.
@@ -1010,6 +1513,12 @@ struct Str {
     fn parse<T>(self) T! {}
 
     // Returns a new Vec of what `f` returns for each byte.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "123".map(fn(c) (c - '0') as i32)); // [1, 2, 3]
+    // ```
     fn map<U>(self, f: fn(u8) U) Vec<U> {}
 
     // Returns the bytes `keep` accepts, as a String.
@@ -1022,19 +1531,49 @@ struct Str {
     fn filter(self, keep: fn(u8) bool) String {}
 
     // Returns whether `f` accepts some byte.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "abc".any(fn(c) c == 'b')); // true
+    // ```
     fn any(self, f: fn(u8) bool) bool {}
 
     // Returns whether `f` accepts every byte; true when there are none.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "abc".all(fn(c) c != ' ')); // true
+    // ```
     fn all(self, f: fn(u8) bool) bool {}
 
     // Returns the bytes added up, or 0 when there are none; a str is a
     // &[u8], so the slice methods work on it too.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "AB".sum()); // 131
+    // ```
     fn sum(self) u8 {}
 
     // Returns the smallest byte, or None when there are none.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "abc".min()); // 97
+    // ```
     fn min(self) u8? {}
 
     // Returns the largest byte, or None when there are none.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "abc".max()); // 99
+    // ```
     fn max(self) u8? {}
 
     // Returns views of the bytes `n` at a time, one after another without
@@ -1071,10 +1610,22 @@ struct Str {
 
     // Returns every choice of `k` bytes as `combinations` does, but each
     // may be taken more than once.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "ab".combinations_with_replacement(2)); // ["aa", "ab", "bb"]
+    // ```
     fn combinations_with_replacement(self, k: usize) Vec<String> {}
 
     // Returns every order of `k` different bytes, by their positions;
     // none when there are fewer than `k`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "ab".permutations(2)); // ["ab", "ba"]
+    // ```
     fn permutations(self, k: usize) Vec<String> {}
 }
 
@@ -1106,9 +1657,23 @@ struct Str {
 // ```
 struct Optional<T, U> {
     // Returns whether it holds a value.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[42];
+    // println("{}", v.get(0).is_some()); // true
+    // ```
     fn is_some(self) bool {}
 
     // Returns whether it is None.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[42];
+    // println("{}", v.get(1).is_none()); // true
+    // ```
     fn is_none(self) bool {}
 
     // Returns the value inside.
@@ -1116,11 +1681,25 @@ struct Optional<T, U> {
     // # Panics
     //
     // When it is None.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[42];
+    // println("{}", v.get(0).unwrap()); // 42
+    // ```
     fn unwrap(self) T {}
 
     // Returns a copy of the value it holds, read through the reference when
     // it holds one: `U` is `T` without its reference, so a `(&Point)?` gives
     // a `Point?` and an `i32?` an `i32?`.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // const v = Vec[42];
+    // println("{}", v.get(0).copy()); // 42
+    // ```
     fn copy(self) U? {}
 }
 
@@ -1154,9 +1733,21 @@ struct Optional<T, U> {
 // ```
 struct Result<T> {
     // Returns whether it holds a value.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "42".parse<i32>().is_ok()); // true
+    // ```
     fn is_ok(self) bool {}
 
     // Returns whether it holds an error code.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "x".parse<i32>().is_err()); // true
+    // ```
     fn is_err(self) bool {}
 
     // Returns the value inside.
@@ -1164,6 +1755,12 @@ struct Result<T> {
     // # Panics
     //
     // When it holds an error code.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "42".parse<i32>().unwrap()); // 42
+    // ```
     fn unwrap(self) T {}
 
     // Returns the error code inside.
@@ -1171,6 +1768,12 @@ struct Result<T> {
     // # Panics
     //
     // When it holds a value.
+    //
+    // # Examples
+    //
+    // ```zeru
+    // println("{}", "x".parse<i32>().unwrap_err()); // 22
+    // ```
     fn unwrap_err(self) i32 {}
 }
 
@@ -1251,9 +1854,21 @@ pub fn zip<A, B>(first: A, second: B) {}
 pub fn format(format: str) String {}
 
 // Writes `format` to stderr as `print` does.
+//
+// # Examples
+//
+// ```zeru
+// eprint("invalid line {}", 3); // invalid line 3
+// ```
 pub fn eprint(format: str) {}
 
 // Writes `format` to stderr as `println` does, for errors and diagnostics.
+//
+// # Examples
+//
+// ```zeru
+// eprintln("invalid line {}", 3); // invalid line 3
+// ```
 pub fn eprintln(format: str) {}
 
 // Stops the program when `cond` is false, writing where to stderr and
