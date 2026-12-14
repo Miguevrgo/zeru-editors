@@ -1,1 +1,5 @@
 server/target
+vscode/node_modules/
+vscode/*.vsix
+tree-sitter/src/
+/dist/

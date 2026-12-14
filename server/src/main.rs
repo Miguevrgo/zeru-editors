@@ -1,14 +1,18 @@
 //! zeru-lsp, the Zeru language server: LSP over stdin and stdout. Requests
-//! are answered on the main thread from a fresh parse of the open files and
+//! use cached per-file syntax for open buffers, workspace symbols and
 //! what they import. Syntax errors are published as the user types; the
 //! compiler's own errors come from `zeru check`, run on open and on save.
 
+mod actions;
 mod check;
 mod complete;
 mod lexer;
 mod parser;
 mod program;
 mod tokens;
+mod workspace;
+use std::rc::Rc;
+use workspace::Workspace;
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -25,7 +29,7 @@ use lsp_types::notification::{
 use lsp_types::request::{
     CodeActionRequest, Completion, DocumentSymbolRequest, Formatting, GotoDefinition, HoverRequest,
     InlayHintRequest, References, Rename, Request as _, SemanticTokensFullRequest,
-    SignatureHelpRequest,
+    SignatureHelpRequest, WorkspaceSymbolRequest,
 };
 use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, CodeActionProviderCapability, CompletionList,
@@ -38,6 +42,7 @@ use lsp_types::{
     TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions,
     TextDocumentSyncSaveOptions, TextEdit, Uri, WorkspaceEdit,
 };
+use lsp_types::{SymbolInformation, WorkspaceSymbolResponse};
 use serde_json::{Value, json};
 
 use lexer::Span;
@@ -56,7 +61,7 @@ pub enum Event {
 struct Server {
     connection: Connection,
     events: Sender<Event>,
-    docs: HashMap<PathBuf, String>,
+    workspace: Workspace,
     zeru: Option<PathBuf>,
     std: Option<PathBuf>,
     live: HashMap<PathBuf, Vec<Diagnostic>>,
@@ -72,6 +77,27 @@ fn main() -> io::Result<()> {
     let (id, params) = connection.initialize_start().map_err(io::Error::other)?;
     let zeru = check::find_zeru(params["initializationOptions"]["zeruPath"].as_str());
     let std = check::find_std(zeru.as_deref());
+    let mut roots: Vec<_> = params["workspaceFolders"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|folder| {
+            folder["uri"]
+                .as_str()?
+                .parse()
+                .ok()
+                .and_then(|uri| path_of(&uri))
+        })
+        .collect();
+    if roots.is_empty()
+        && let Some(uri) = params["rootUri"].as_str().and_then(|s| s.parse().ok())
+        && let Some(path) = path_of(&uri)
+    {
+        roots.push(path);
+    }
+    roots.retain(|p| {
+        p.parent().is_some() && Some(p.as_os_str()) != std::env::var_os("HOME").as_deref()
+    });
     let completion = &params["capabilities"]["textDocument"]["completion"];
     let snippets = completion["completionItem"]["snippetSupport"] == true;
     let initialized =
@@ -95,7 +121,7 @@ fn main() -> io::Result<()> {
     let mut server = Server {
         connection,
         events,
-        docs: HashMap::new(),
+        workspace: Workspace::new(roots),
         zeru,
         std,
         live: HashMap::new(),
@@ -136,7 +162,7 @@ fn capabilities() -> ServerCapabilities {
         text_document_sync: Some(TextDocumentSyncCapability::Options(
             TextDocumentSyncOptions {
                 open_close: Some(true),
-                change: Some(TextDocumentSyncKind::FULL),
+                change: Some(TextDocumentSyncKind::INCREMENTAL),
                 save: Some(TextDocumentSyncSaveOptions::Supported(true)),
                 ..Default::default()
             },
@@ -145,6 +171,7 @@ fn capabilities() -> ServerCapabilities {
         definition_provider: Some(OneOf::Left(true)),
         references_provider: Some(OneOf::Left(true)),
         rename_provider: Some(OneOf::Left(true)),
+        workspace_symbol_provider: Some(OneOf::Left(true)),
         document_symbol_provider: Some(OneOf::Left(true)),
         inlay_hint_provider: Some(OneOf::Left(true)),
         document_formatting_provider: Some(OneOf::Left(true)),
@@ -191,7 +218,7 @@ impl Server {
         let _ = self.connection.sender.send(message);
     }
 
-    fn respond(&self, request: Request) -> Response {
+    fn respond(&mut self, request: Request) -> Response {
         match request.method.as_str() {
             HoverRequest::METHOD => {
                 answer::<HoverRequest>(request, |p| self.hover(p.text_document_position_params))
@@ -205,6 +232,32 @@ impl Server {
             Rename::METHOD => answer::<Rename>(request, |p| {
                 self.rename(p.text_document_position, p.new_name)
             }),
+            WorkspaceSymbolRequest::METHOD => answer::<WorkspaceSymbolRequest>(request, |p| {
+                let program = self.workspace.program(self.std.as_deref(), true);
+                let query = p.query.to_lowercase();
+                let mut symbols = Vec::new();
+                for file in program.files.iter().filter(|file| !file.std) {
+                    let lines = Lines::new(&file.text);
+                    for item in &file.module.items {
+                        if !item.name.to_lowercase().contains(&query) {
+                            continue;
+                        }
+                        #[allow(deprecated)]
+                        symbols.push(SymbolInformation {
+                            name: item.name.clone(),
+                            kind: symbol_kind(item.kind),
+                            tags: None,
+                            deprecated: None,
+                            location: Location::new(
+                                uri_of(&file.path),
+                                lines.range(item.name_span),
+                            ),
+                            container_name: item.owner.map(|i| file.module.items[i].name.clone()),
+                        });
+                    }
+                }
+                Some(WorkspaceSymbolResponse::Flat(symbols))
+            }),
             DocumentSymbolRequest::METHOD => {
                 answer::<DocumentSymbolRequest>(request, |p| self.symbols(&p.text_document.uri))
             }
@@ -216,15 +269,41 @@ impl Server {
                 Some(vec![TextEdit::new(whole, formatted)])
             }),
             CodeActionRequest::METHOD => answer::<CodeActionRequest>(request, |p| {
-                let fixes = p.context.diagnostics.into_iter().filter_map(fix_of);
-                Some(fixes.map(CodeActionOrCommand::CodeAction).collect())
+                let mut actions: Vec<_> = p
+                    .context
+                    .diagnostics
+                    .into_iter()
+                    .filter_map(fix_of)
+                    .collect();
+                if let Some((program, file)) = self.program(&p.text_document.uri) {
+                    actions.extend(actions::refactors(&program, file, p.range));
+                }
+                if let Some(only) = p.context.only {
+                    actions.retain(|a| {
+                        a.kind.as_ref().is_some_and(|kind| {
+                            only.iter().any(|k| {
+                                kind == k
+                                    || kind
+                                        .as_str()
+                                        .strip_prefix(k.as_str())
+                                        .is_some_and(|s| s.starts_with('.'))
+                            })
+                        })
+                    });
+                }
+                Some(
+                    actions
+                        .into_iter()
+                        .map(CodeActionOrCommand::CodeAction)
+                        .collect(),
+                )
             }),
             InlayHintRequest::METHOD => answer::<InlayHintRequest>(request, |p| {
                 let (program, file) = self.program(&p.text_document.uri)?;
                 Some(hints(&program, file))
             }),
             Completion::METHOD => answer::<Completion>(request, |p| {
-                let (program, file, offset) = self.locate(&p.text_document_position)?;
+                let (program, file, offset) = self.locate(&p.text_document_position, false)?;
                 let items = complete::completion(&program, file, offset, self.snippets);
                 Some(CompletionResponse::List(CompletionList {
                     is_incomplete: items.is_empty(),
@@ -232,7 +311,8 @@ impl Server {
                 }))
             }),
             SignatureHelpRequest::METHOD => answer::<SignatureHelpRequest>(request, |p| {
-                let (program, file, offset) = self.locate(&p.text_document_position_params)?;
+                let (program, file, offset) =
+                    self.locate(&p.text_document_position_params, false)?;
                 complete::signature_help(&program, file, offset)
             }),
             SemanticTokensFullRequest::METHOD => {
@@ -255,31 +335,26 @@ impl Server {
 
     /// The program made of every open file and what they import, and the
     /// index in it of the open file `uri` names.
-    fn program(&self, uri: &Uri) -> Option<(Program, usize)> {
+    fn program(&mut self, uri: &Uri) -> Option<(Rc<Program>, usize)> {
         let path = path_of(uri)?;
-        let mut roots: Vec<PathBuf> = self.docs.keys().cloned().collect();
-        roots.sort();
-        let program = Program::load(&roots, self.std.as_deref(), |file| self.read(file));
+        let program = self.workspace.program(self.std.as_deref(), false);
         let file = program.find(&path)?;
         Some((program, file))
     }
 
-    fn locate(&self, at: &TextDocumentPositionParams) -> Option<(Program, usize, usize)> {
-        let (program, file) = self.program(&at.text_document.uri)?;
+    fn locate(
+        &mut self,
+        at: &TextDocumentPositionParams,
+        project: bool,
+    ) -> Option<(Rc<Program>, usize, usize)> {
+        let program = self.workspace.program(self.std.as_deref(), project);
+        let file = program.find(&path_of(&at.text_document.uri)?)?;
         let offset = Lines::new(&program.files[file].text).offset(at.position);
         Some((program, file, offset))
     }
 
-    /// A file's text: the editor's, if it has the file open.
-    fn read(&self, path: &Path) -> Option<String> {
-        self.docs
-            .get(path)
-            .cloned()
-            .or_else(|| std::fs::read_to_string(path).ok())
-    }
-
-    fn hover(&self, at: TextDocumentPositionParams) -> Option<Hover> {
-        let (program, file, offset) = self.locate(&at)?;
+    fn hover(&mut self, at: TextDocumentPositionParams) -> Option<Hover> {
+        let (program, file, offset) = self.locate(&at, false)?;
         let (span, defs) = program.meanings(file, offset)?;
         let range = Lines::new(&program.files[file].text).range(span);
         let shown: Vec<String> = defs.iter().map(|&def| program.markdown(def)).collect();
@@ -292,8 +367,8 @@ impl Server {
         })
     }
 
-    fn definition(&self, at: TextDocumentPositionParams) -> Option<GotoDefinitionResponse> {
-        let (program, file, offset) = self.locate(&at)?;
+    fn definition(&mut self, at: TextDocumentPositionParams) -> Option<GotoDefinitionResponse> {
+        let (program, file, offset) = self.locate(&at, false)?;
         let (_, defs) = program.meanings(file, offset)?;
         let mut found: Vec<Location> = defs
             .into_iter()
@@ -308,11 +383,11 @@ impl Server {
     }
 
     fn references(
-        &self,
+        &mut self,
         at: TextDocumentPositionParams,
         with_declaration: bool,
     ) -> Option<Vec<Location>> {
-        let (program, file, offset) = self.locate(&at)?;
+        let (program, file, offset) = self.locate(&at, true)?;
         let (_, def) = program.at(file, offset)?;
         let declared = program.declared(def);
         let found = program.occurrences(def).into_iter();
@@ -327,8 +402,8 @@ impl Server {
     /// Rename what the name at the cursor refers to, everywhere the program
     /// names it, unless the standard library declares it.
     #[allow(clippy::mutable_key_type)]
-    fn rename(&self, at: TextDocumentPositionParams, name: String) -> Option<WorkspaceEdit> {
-        let (program, file, offset) = self.locate(&at)?;
+    fn rename(&mut self, at: TextDocumentPositionParams, name: String) -> Option<WorkspaceEdit> {
+        let (program, file, offset) = self.locate(&at, true)?;
         let (_, def) = program.at(file, offset)?;
         if program.files[program.declared(def).0].std || matches!(def, Def::Module(_)) {
             return None;
@@ -344,7 +419,7 @@ impl Server {
         Some(WorkspaceEdit::new(changes))
     }
 
-    fn symbols(&self, uri: &Uri) -> Option<DocumentSymbolResponse> {
+    fn symbols(&mut self, uri: &Uri) -> Option<DocumentSymbolResponse> {
         let (program, file) = self.program(uri)?;
         let lines = Lines::new(&program.files[file].text);
         let items = &program.files[file].module.items;
@@ -352,16 +427,7 @@ impl Server {
         let symbol = |at: usize, children: Option<Vec<DocumentSymbol>>| DocumentSymbol {
             name: items[at].name.clone(),
             detail: Some(items[at].decl.clone()),
-            kind: match items[at].kind {
-                ItemKind::Fn => SymbolKind::FUNCTION,
-                ItemKind::Method => SymbolKind::METHOD,
-                ItemKind::Struct => SymbolKind::STRUCT,
-                ItemKind::Enum => SymbolKind::ENUM,
-                ItemKind::Trait => SymbolKind::INTERFACE,
-                ItemKind::Const => SymbolKind::CONSTANT,
-                ItemKind::Field => SymbolKind::FIELD,
-                ItemKind::Variant => SymbolKind::ENUM_MEMBER,
-            },
+            kind: symbol_kind(items[at].kind),
             tags: None,
             deprecated: None,
             range: lines.range(items[at].span),
@@ -388,27 +454,44 @@ impl Server {
                 let Some(path) = path_of(&params.text_document.uri) else {
                     return;
                 };
-                self.docs.insert(path.clone(), params.text_document.text);
+                self.workspace
+                    .update(path.clone(), &params.text_document.text);
                 self.lint(&path);
                 self.check(&path);
             }
             DidChangeTextDocument::METHOD => {
-                let Ok(mut params) =
+                let Ok(params) =
                     serde_json::from_value::<lsp_types::DidChangeTextDocumentParams>(params)
                 else {
                     return;
                 };
-                let (Some(path), Some(change)) = (
-                    path_of(&params.text_document.uri),
-                    params.content_changes.pop(),
-                ) else {
+                let Some(path) = path_of(&params.text_document.uri) else {
                     return;
                 };
-                self.docs.insert(path.clone(), change.text);
+                let Some(doc) = self.workspace.open.get(&path) else {
+                    return;
+                };
+                let mut text = doc.text.to_string();
+                for change in params.content_changes {
+                    if let Some(range) = change.range {
+                        let lines = Lines::new(&text);
+                        let start = lines.offset(range.start);
+                        let end = lines.offset(range.end);
+                        if start > end {
+                            return;
+                        }
+                        text.replace_range(start..end, &change.text);
+                    } else {
+                        text = change.text;
+                    }
+                }
+                self.workspace.update(path.clone(), &text);
                 self.taken.remove(&path);
                 self.lint(&path);
             }
+            "workspace/didChangeWatchedFiles" => self.workspace.invalidate(),
             DidSaveTextDocument::METHOD => {
+                self.workspace.invalidate();
                 let Ok(params) =
                     serde_json::from_value::<lsp_types::DidSaveTextDocumentParams>(params)
                 else {
@@ -425,7 +508,8 @@ impl Server {
                     return;
                 };
                 if let Some(path) = path_of(&params.text_document.uri) {
-                    self.docs.remove(&path);
+                    self.workspace.open.remove(&path);
+                    self.workspace.invalidate();
                     self.live.remove(&path);
                     self.taken.remove(&path);
                     self.publish(&path);
@@ -437,9 +521,9 @@ impl Server {
 
     /// Publish the syntax errors of the open file at `path`.
     fn lint(&mut self, path: &Path) {
-        let text = &self.docs[path];
+        let text = &self.workspace.open[path].text;
         let lines = Lines::new(text);
-        let errors = parser::parse(text).errors;
+        let errors = self.workspace.open[path].module.errors.clone();
         let found = errors
             .into_iter()
             .map(|(span, message)| error(lines.range(span), message));
@@ -468,9 +552,17 @@ impl Server {
     /// from a folder above its own. Then a file of that folder that imports
     /// it, as `main.zr` reaches `rivales/oro.zr`.
     fn entry(&self, path: &Path) -> PathBuf {
-        let read = |file: &Path| self.read(file);
-        let module = parser::parse(&read(path).unwrap_or_default());
-        let dir = program::base(path, &module, read);
+        let read = |file: &Path| {
+            self.workspace
+                .open
+                .get(file)
+                .map(|s| s.text.to_string())
+                .or_else(|| std::fs::read_to_string(file).ok())
+        };
+        let Some(doc) = self.workspace.open.get(path) else {
+            return path.to_owned();
+        };
+        let dir = program::base(path, &doc.module, read);
         if Some(dir.as_path()) == path.parent() {
             return path.to_path_buf();
         }
@@ -539,7 +631,13 @@ impl Server {
             .checked
             .insert(report.root.clone(), found)
             .unwrap_or_default();
-        if std::fs::read_to_string(&report.root).ok().as_ref() == self.docs.get(&report.root) {
+        if std::fs::read_to_string(&report.root).ok().as_deref()
+            == self
+                .workspace
+                .open
+                .get(&report.root)
+                .map(|s| s.text.as_ref())
+        {
             self.taken.insert(report.root.clone());
         }
         let mut touched: Vec<PathBuf> = old.into_iter().map(|(path, _)| path).collect();
@@ -601,6 +699,19 @@ impl Server {
 }
 
 /// The edit the compiler suggested for `diagnostic`, as a quick fix.
+fn symbol_kind(kind: ItemKind) -> SymbolKind {
+    match kind {
+        ItemKind::Fn => SymbolKind::FUNCTION,
+        ItemKind::Method => SymbolKind::METHOD,
+        ItemKind::Struct => SymbolKind::STRUCT,
+        ItemKind::Enum => SymbolKind::ENUM,
+        ItemKind::Trait => SymbolKind::INTERFACE,
+        ItemKind::Const => SymbolKind::CONSTANT,
+        ItemKind::Field => SymbolKind::FIELD,
+        ItemKind::Variant => SymbolKind::ENUM_MEMBER,
+    }
+}
+
 fn fix_of(diagnostic: Diagnostic) -> Option<CodeAction> {
     let data = diagnostic.data.clone()?;
     let uri: Uri = serde_json::from_value(data["uri"].clone()).ok()?;

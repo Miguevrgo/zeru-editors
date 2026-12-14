@@ -190,7 +190,8 @@ fn shown(hover: &Value) -> &str {
 #[test]
 fn answers_and_checks_without_blocking() {
     let mut server = Server::start();
-    let initialized = server.request("initialize", json!({ "capabilities": { "textDocument": { "completion": { "completionItem": { "snippetSupport": true } } } } }));
+    let initialized = server.request("initialize", json!({ "rootUri":server.uri(""), "capabilities": { "textDocument": { "completion": { "completionItem": { "snippetSupport": true } } } } }));
+    assert_eq!(initialized["capabilities"]["textDocumentSync"]["change"], 2);
     let legend =
         initialized["capabilities"]["semanticTokensProvider"]["legend"]["tokenTypes"].clone();
     server.notify("initialized", json!({}));
@@ -461,4 +462,55 @@ fn answers_and_checks_without_blocking() {
     let edits = &actions[0]["edit"]["changes"][server.uri("main.zr")];
     assert_eq!(edits[0]["newText"], "q", "{actions}");
     assert_eq!(edits[0]["range"], found[0]["range"]);
+    let unopened = server.dir.join("unopened.zr");
+    std::fs::write(
+        &unopened,
+        "import util; pub fn distant() i32 { return util::twice(1); }",
+    )
+    .unwrap();
+    server.notify(
+        "workspace/didChangeWatchedFiles",
+        json!({"changes":[{"uri":server.uri("unopened.zr"),"type":1}]}),
+    );
+    let symbols = server.request("workspace/symbol", json!({"query":"DIST"}));
+    assert_eq!(symbols[0]["name"], "distant");
+    let refs = server.request(
+        "textDocument/references",
+        json!({
+            "textDocument":{"uri":server.uri("util.zr")},"position":{"line":1,"character":9},
+            "context":{"includeDeclaration":false}
+        }),
+    );
+    assert!(
+        refs.as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["uri"] == server.uri("unopened.zr"))
+    );
+    let doc = json!({"uri":server.uri("main.zr"),"version":42});
+    let span = |a, b| json!({"start":{"line":0,"character":a},"end":{"line":0,"character":b}});
+    server.notify(
+        "textDocument/didChange",
+        json!({"textDocument":doc,"contentChanges":[
+            {"text":"/*🙂*/ struct A { n: i32, }\nfn main() { const n = 2; }"},
+            {"range":span(14,15),"text":"Ball"},
+            {"range":span(21,22),"text":"radius"}
+        ]}),
+    );
+    let actions=server.request("textDocument/codeAction",json!({"textDocument":doc,"range":span(15,15),"context":{"diagnostics":[],"only":["refactor"]}}));
+    assert_eq!(actions[0]["title"], "Generate Ball.new", "{actions}");
+    let constructor = &actions[0]["edit"]["changes"][server.uri("main.zr")][0]["newText"];
+    assert!(
+        constructor
+            .as_str()
+            .unwrap()
+            .contains("fn new(radius: i32) Ball"),
+        "{constructor}"
+    );
+    let actions=server.request("textDocument/codeAction",json!({"textDocument":doc,"range":{"start":{"line":1,"character":18},"end":{"line":1,"character":18}},"context":{"diagnostics":[]}}));
+    assert_eq!(
+        actions[0]["edit"]["changes"][server.uri("main.zr")][0]["newText"],
+        ": i32",
+        "{actions}"
+    );
 }

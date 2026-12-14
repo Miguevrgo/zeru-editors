@@ -58,7 +58,7 @@ fn class(program: &Program, def: Def) -> T {
 pub fn semantic_tokens(program: &Program, file: usize) -> Vec<SemanticToken> {
     let source = &program.files[file];
     let module = &source.module;
-    let text = source.text.as_str();
+    let text = source.text.as_ref();
     let called = |end: usize| text[end..].trim_start().starts_with('(');
     let mut names = HashMap::new();
     for (at, item) in module.items.iter().enumerate() {

@@ -1,11 +1,11 @@
 {
     "name": "zeru-syntax",
-    "displayName": "Zeru Syntax Highlighting",
-    "description": "Syntax highlighting for the Zeru programming language",
-    "version": "0.1.0",
+    "displayName": "Zeru",
+    "description": "Zeru language support and client for zeru-lsp",
+    "version": "0.2.0",
     "publisher": "miguevr",
     "engines": {
-        "vscode": "^1.60.0"
+        "vscode": "^1.82.0"
     },
     "categories": [
         "Programming Languages"
@@ -30,6 +30,30 @@
                 "scopeName": "source.zeru",
                 "path": "./syntaxes/zeru.tmLanguage.json"
             }
-        ]
+        ],
+        "configuration": {
+            "title": "Zeru",
+            "properties": {
+                "zeru.serverPath": {
+                    "type": "string",
+                    "scope": "machine",
+                    "default": "zeru-lsp",
+                    "description": "Path to the zeru-lsp executable. Restart the extension host after changing it."
+                }
+            }
+        }
+    },
+    "main": "./extension.js",
+    "dependencies": {
+        "vscode-languageclient": "9.0.1"
+    },
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/Miguevrgo/zeru-editors.git"
+    },
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": false
+        }
     }
 }

@@ -10,7 +10,7 @@ use lsp_types::{
 };
 
 use crate::Lines;
-use crate::lexer::{KEYWORDS, Kind, PRIMITIVES, lex};
+use crate::lexer::{KEYWORDS, Kind, PRIMITIVES};
 use crate::parser::{Item, ItemKind, LocalKind, UseKind};
 use crate::program::{BUILTINS, Def, Program, Ty, generic, part};
 
@@ -84,7 +84,21 @@ pub fn completion(
     } else {
         names(program, file, offset)
     };
+    let expected = if in_type {
+        None
+    } else {
+        expected_type(program, file, start)
+    };
     for item in &mut found {
+        if let Some(expected) = &expected {
+            let ty = item
+                .label_details
+                .as_ref()
+                .and_then(|d| d.description.as_ref());
+            if let Some(sort) = &mut item.sort_text {
+                sort.insert(0, if ty == Some(expected) { '0' } else { '1' });
+            }
+        }
         let generic = item.kind == Some(CompletionItemKind::STRUCT);
         if generic && !in_type {
             item.insert_text = None;
@@ -445,22 +459,80 @@ fn import_edit(text: &str, path: &str, symbol: Option<&str>) -> TextEdit {
     insert(after, line)
 }
 
-pub fn signature_help(program: &Program, file: usize, offset: usize) -> Option<SignatureHelp> {
-    let text = &program.files[file].text;
-    let tokens: Vec<_> = lex(&text[..offset])
-        .into_iter()
-        .filter(|t| t.kind != Kind::Comment)
-        .collect();
+fn expected_type(program: &Program, file: usize, start: usize) -> Option<String> {
+    let source = &program.files[file];
+    let module = &source.module;
+    let end = module.tokens.partition_point(|t| t.span.end <= start);
+    let mut tokens = module.tokens[..end]
+        .iter()
+        .rev()
+        .filter(|t| t.kind != Kind::Comment);
+    let last = tokens.next()?.span;
+    match program.text(file, last) {
+        "=" => {
+            let previous = tokens.next()?.span;
+            if let Some(local) = module
+                .locals
+                .iter()
+                .rev()
+                .find(|l| l.span.end <= previous.start)
+                && let Some(crate::parser::Hint::Written(ty)) = &local.hint
+                && source.text[local.span.end..last.start]
+                    .trim()
+                    .strip_prefix(':')
+                    .is_some_and(|s| s.trim() == ty)
+            {
+                return Some(ty.clone());
+            }
+            let (_, Def::Local(f, at)) = program.at(file, previous.start)? else {
+                return None;
+            };
+            program.shown_local(f, at)
+        }
+        "return" => module
+            .items
+            .iter()
+            .rev()
+            .find(|i| {
+                matches!(i.kind, ItemKind::Fn | ItemKind::Method) && i.span.touches(last.start)
+            })?
+            .ty
+            .clone(),
+        "(" | "," => {
+            let (callee, index) = call_at(program, file, start)?;
+            let Def::Item(f, at) = program.resolve(file, callee)? else {
+                return None;
+            };
+            let item = &program.files[f].module.items[at];
+            let param = item.params.get(index as usize)?;
+            if item.kind == ItemKind::Variant {
+                Some(param.clone())
+            } else {
+                Some(param.split_once(':')?.1.trim().to_owned())
+            }
+        }
+        _ => None,
+    }
+}
+
+fn call_at(program: &Program, file: usize, offset: usize) -> Option<(usize, u32)> {
+    let source = &program.files[file];
+    let text = &source.text;
+    let tokens = &source.module.tokens;
+    let end = tokens.partition_point(|t| t.span.end <= offset);
     let mut depth = 0;
     let mut commas = 0;
-    let mut open = None;
-    for (at, token) in tokens.iter().enumerate().rev() {
+    for (at, token) in tokens[..end].iter().enumerate().rev() {
         match &text[token.span.start..token.span.end] {
-            _ if token.kind == Kind::Str => {}
             ")" | "]" | "}" => depth += 1,
             "(" if depth == 0 => {
-                open = Some(at);
-                break;
+                let callee = tokens[..at]
+                    .iter()
+                    .rev()
+                    .find(|t| t.kind != Kind::Comment)?
+                    .span;
+                let used = source.module.uses.iter().position(|u| u.span == callee)?;
+                return Some((used, commas));
             }
             "(" | "[" | "{" if depth > 0 => depth -= 1,
             "[" | "{" | ";" if depth == 0 => return None,
@@ -468,9 +540,11 @@ pub fn signature_help(program: &Program, file: usize, offset: usize) -> Option<S
             _ => {}
         }
     }
-    let callee = tokens.get(open?.checked_sub(1)?)?.span;
-    let uses = &program.files[file].module.uses;
-    let used = uses.iter().position(|used| used.span == callee)?;
+    None
+}
+
+pub fn signature_help(program: &Program, file: usize, offset: usize) -> Option<SignatureHelp> {
+    let (used, commas) = call_at(program, file, offset)?;
     let (label, params, docs) = match program.resolve(file, used)? {
         Def::Item(f, at) => {
             let items = &program.files[f].module.items;
@@ -586,6 +660,27 @@ fn main() {
         let (program, main) = load(source);
         let offset = source.find(needle).unwrap() + needle.len();
         completion(&program, main, offset, true)
+    }
+
+    #[test]
+    fn expected_types_rank_compatible_names_first() {
+        for context in ["const result: str = ", "return ", "show(1, ", "answer = "] {
+            let source = format!(
+                "fn show(n: i32, text: str) {{}} fn pick(a: i32, z: str) str {{ var answer: str = z; {context}z"
+            );
+            let (p, f) = load(&source);
+            let found = completion(&p, f, source.len(), true);
+            let rank = |label: &str| {
+                found
+                    .iter()
+                    .find(|i| i.label == label)
+                    .unwrap()
+                    .sort_text
+                    .as_deref()
+                    .unwrap()
+            };
+            assert!(rank("z") < rank("a"), "{context}");
+        }
     }
 
     #[test]

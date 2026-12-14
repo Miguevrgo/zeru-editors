@@ -1,0 +1,11 @@
+[language-server.zeru-lsp]
+command = "zeru-lsp"
+
+[[language]]
+name = "zeru"
+scope = "source.zeru"
+file-types = ["zr"]
+roots = [".git"]
+comment-token = "//"
+language-servers = ["zeru-lsp"]
+indent = { tab-width = 4, unit = "    " }

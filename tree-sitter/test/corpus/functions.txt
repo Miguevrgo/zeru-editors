@@ -1,0 +1,29 @@
+==================
+A method with nested blocks and a brace inside a string
+==================
+
+struct Point {
+    pub fn print(self) {
+        if true { println("}"); }
+    }
+}
+
+---
+
+(source_file
+  (type_declaration
+    (identifier)
+    (declaration_list
+      (function_declaration
+        (identifier)
+        (parameters
+          (identifier))
+        (block
+          (statement
+            (keyword)
+            (boolean)
+            (block
+              (statement
+                (identifier)
+                (arguments
+                  (string))))))))))

@@ -1,5 +1,5 @@
 # Zeru support for Kakoune: filetype, highlighting, indentation and, with
-# kakoune-lsp, the language server built in this repository's server/.
+# kakoune-lsp, the Zeru language server.
 
 declare-option -hidden str zeru_editors %sh{ dirname "$(dirname "$(readlink -f "$kak_source")")" }
 
@@ -35,7 +35,8 @@ hook -group zeru-highlight global WinSetOption filetype=zeru %{
 hook -group zeru-lsp global BufSetOption filetype=zeru %{
     try %{
         evaluate-commands %sh{
-            printf 'set-option buffer lsp_servers %%{\n[zeru-lsp]\nroot_globs = [".git"]\ncommand = "%s/server/target/release/zeru-lsp"\n}\n' "$kak_opt_zeru_editors"
+            server=$(command -v zeru-lsp || echo "$kak_opt_zeru_editors/server/target/release/zeru-lsp")
+            printf 'set-option buffer lsp_servers %%{\n[zeru-lsp]\nroot_globs = [".git"]\ncommand = "%s"\n}\n' "$server"
         }
     }
 }

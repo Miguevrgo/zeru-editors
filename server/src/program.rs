@@ -2,21 +2,39 @@
 //! the compiler's built-ins, each parsed on its own, and what each name in
 //! them refers to. Types are only the ones written in the source.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use crate::lexer::{PRIMITIVES, Span, lex};
 use crate::parser::{Chain, Hint, ItemKind, LocalKind, Module, Op, UseKind, parse};
 
+#[derive(Clone)]
+pub struct Source {
+    pub text: Rc<str>,
+    pub module: Rc<Module>,
+}
+
+impl Source {
+    pub fn new(text: &str) -> Self {
+        Self {
+            text: text.into(),
+            module: Rc::new(parse(text)),
+        }
+    }
+}
+
 pub struct File {
     pub path: PathBuf,
-    pub text: String,
-    pub module: Module,
+    pub text: Rc<str>,
+    pub module: Rc<Module>,
     pub std: bool,
     pub imports: Vec<Option<usize>>,
 }
 
 pub struct Program {
     pub files: Vec<File>,
+    paths: HashMap<PathBuf, usize>,
     pub prelude: Option<usize>,
 }
 
@@ -102,32 +120,46 @@ impl Program {
         std: Option<&Path>,
         read: impl Fn(&Path) -> Option<String>,
     ) -> Self {
-        let text = include_str!("builtins.zr");
+        Self::build(roots, std, |path| read(path).map(|s| Source::new(&s)))
+    }
+
+    pub fn build(
+        roots: &[PathBuf],
+        std: Option<&Path>,
+        mut read: impl FnMut(&Path) -> Option<Source>,
+    ) -> Self {
+        thread_local! {
+            static BUILTIN: Source = Source::new(include_str!("builtins.zr"));
+        }
+        let Source { text, module } = BUILTIN.with(Clone::clone);
         let builtins = File {
             path: PathBuf::new(),
-            text: text.to_string(),
-            module: parse(text),
+            text,
+            module,
             std: true,
             imports: Vec::new(),
         };
         let mut program = Program {
             files: vec![builtins],
+            paths: HashMap::new(),
             prelude: None,
         };
         let mut queue = Vec::new();
         if let Some(std) = std {
             let path = std.join("builtin.zr");
-            program.prelude = program.add(path, &read, true);
-            queue.extend(program.prelude.map(|at| (at, std.to_path_buf())));
+            program.prelude = program.add(path, &mut read, true);
+
             for path in modules(std) {
-                if let Some(at) = program.add(path, &read, true) {
+                if let Some(at) = program.add(path, &mut read, true) {
                     queue.push((at, std.to_path_buf()));
                 }
             }
         }
         for root in roots {
-            if let Some(at) = program.add(root.clone(), &read, false) {
-                queue.push((at, base(root, &program.files[at].module, &read)));
+            if program.find(root).is_none()
+                && let Some(at) = program.add(root.clone(), &mut read, false)
+            {
+                queue.push((at, base(root, &program.files[at].module, &mut read)));
             }
         }
         while let Some((at, dir)) = queue.pop() {
@@ -140,7 +172,7 @@ impl Program {
                 let file = base.join(rest.join("/")).with_extension("zr");
                 let target = program.find(&file).or_else(|| {
                     let std = std.is_some_and(|std| file.starts_with(std));
-                    let added = program.add(file, &read, std)?;
+                    let added = program.add(file, &mut read, std)?;
                     queue.push((added, dir.clone()));
                     Some(added)
                 });
@@ -153,15 +185,16 @@ impl Program {
     fn add(
         &mut self,
         path: PathBuf,
-        read: impl Fn(&Path) -> Option<String>,
+        mut read: impl FnMut(&Path) -> Option<Source>,
         std: bool,
     ) -> Option<usize> {
         if let Some(at) = self.find(&path) {
             return Some(at);
         }
-        let text = read(&path)?;
+        let Source { text, module } = read(&path)?;
+        self.paths.insert(path.clone(), self.files.len());
         self.files.push(File {
-            module: parse(&text),
+            module,
             path,
             text,
             std,
@@ -171,7 +204,7 @@ impl Program {
     }
 
     pub fn find(&self, path: &Path) -> Option<usize> {
-        self.files.iter().position(|file| file.path == path)
+        self.paths.get(path).copied()
     }
 
     pub fn text(&self, file: usize, span: Span) -> &str {
@@ -920,9 +953,14 @@ impl Program {
             Def::Module(_) => Vec::new(),
             _ => vec![self.declared(def)],
         };
+        let (file, span) = self.declared(def);
+        let name = self.text(file, span);
         for (f, file) in self.files.iter().enumerate() {
             for (at, used) in file.module.uses.iter().enumerate() {
-                if used.span.start < used.span.end && self.resolve(f, at) == Some(def) {
+                if used.span.start < used.span.end
+                    && (name.is_empty() || self.text(f, used.span) == name)
+                    && self.resolve(f, at) == Some(def)
+                {
                     found.push((f, used.span));
                 }
             }
@@ -1049,7 +1087,7 @@ impl Program {
 /// module in a subfolder that imports a sibling of that file belongs to a
 /// folder above its own: the nearest one that holds every module it imports
 /// outside `std`.
-pub fn base(path: &Path, module: &Module, read: impl Fn(&Path) -> Option<String>) -> PathBuf {
+pub fn base<T>(path: &Path, module: &Module, mut read: impl FnMut(&Path) -> Option<T>) -> PathBuf {
     let own = path.parent().unwrap_or(Path::new(""));
     let local: Vec<_> = module
         .imports
@@ -1066,15 +1104,29 @@ pub fn base(path: &Path, module: &Module, read: impl Fn(&Path) -> Option<String>
         .to_path_buf()
 }
 
-fn modules(dir: &Path) -> Vec<PathBuf> {
-    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
-    entries
-        .flat_map(|entry| match entry.path() {
-            path if path.is_dir() => modules(&path),
-            path if path.extension().is_some_and(|ext| ext == "zr") => vec![path],
-            _ => Vec::new(),
-        })
-        .collect()
+pub fn modules(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut dirs = vec![dir.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if kind.is_dir() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if !name.starts_with('.') && !matches!(&*name, "target" | "build" | "node_modules")
+                {
+                    dirs.push(path);
+                }
+            } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "zr") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    files
 }
 
 /// `ty` without the parentheses around a single type, as `&T` for `(&T)`.
