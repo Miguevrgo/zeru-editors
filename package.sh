@@ -26,5 +26,4 @@ for pair in linux-x64:x86_64 linux-arm64:aarch64 macos-arm64:aarch64 macos-x64:x
 
   tar -czf "dist/zeru-$platform.tar.gz" -C "$dir" zeru-lsp zeru.so
 done
-version=$(sed -n 's/^version = "\(.*\)"/v\1/p' server/Cargo.toml)
-(echo "$version"; cd dist && sha256sum zeru-{linux,macos}-{arm64,x64}.tar.gz) > release.txt
+(cd dist && sha256sum zeru-{linux,macos}-{arm64,x64}.tar.gz > SHA256SUMS)

@@ -53,12 +53,14 @@ git clone https://github.com/Miguevrgo/zeru-editors ~/zeru-editors
 sh ~/zeru-editors/install.sh
 ```
 
-The installer uses curl, tar and sha256sum or shasum. It checks the archive
-against the digest in this checkout's `release.txt` before installing
-`~/.local/bin/zeru-lsp` and `~/.local/parser/zeru.so`. Pass another prefix as
-the first argument if needed. Add the prefix's `bin` directory to PATH.
-For a manual install, download the corresponding [release archive](https://github.com/Miguevrgo/zeru-editors/releases)
-and extract the executables. To build just the server from source:
+The installer uses curl, tar and sha256sum or shasum. It downloads the
+[nightly release](https://github.com/Miguevrgo/zeru-editors/releases/tag/nightly),
+rebuilt from each commit to main whose tests pass, and checks the archive
+against its `SHA256SUMS` before installing `~/.local/bin/zeru-lsp` and
+`~/.local/parser/zeru.so`. Run it again to update; it downloads only when the
+nightly changed. Pass another prefix as the first argument if needed. Add the
+prefix's `bin` directory to PATH. For a manual install, download the archive
+for your platform from the nightly and extract the executables. To build just the server from source:
 
 ```sh
 cargo install --locked --path ~/zeru-editors/server
@@ -73,8 +75,8 @@ With [lazy.nvim](https://github.com/folke/lazy.nvim):
 ```
 
 Restart Neovim and open a `.zr` file. On first use the plugin downloads and
-verifies the matching release into `stdpath("data")/zeru/<version>`. Later
-starts use the local copy. No Rust, Node or Tree-sitter CLI is required.
+verifies the nightly into `stdpath("data")/zeru`. Later starts use the local
+copy and check in the background for a newer nightly, which the next start uses. No Rust, Node or Tree-sitter CLI is required.
 Flash's existing Treesitter mapping (`S` in LazyVim) uses the grammar to
 select nested statements, blocks, functions and types. No keys are remapped.
 
@@ -85,7 +87,7 @@ and a parser on the runtime path. Vim syntax remains available without it.
 The plugin sets the filetype, highlighting,
 indentation and the language server. With LazyVim's keys, `K` shows the documentation,
 `gd` goes to the definition, `gr` lists references, `<leader>cr` renames, and completion
-pops up as you type. `:Lazy update zeru-editors` updates the plugin. Restart to pick up a new release.
+pops up as you type. `:Lazy update zeru-editors` updates the plugin.
 
 With blink.cmp, set `signature = { enabled = true }` in its options to
 show call signatures automatically.
@@ -148,8 +150,8 @@ Or copy `ftdetect/zeru.vim` and `syntax/zeru.vim` into the same folders under `~
 
 ## VS Code
 
-Install the server as above and install the `.vsix` from the same
-[release](https://github.com/Miguevrgo/zeru-editors/releases) using
+Install the server as above and install `zeru.vsix` from the same
+[nightly](https://github.com/Miguevrgo/zeru-editors/releases/tag/nightly) using
 **Extensions: Install from VSIX**. The client starts `zeru-lsp` from PATH in
 trusted workspaces. Set `zeru.serverPath` to an absolute executable path to
 override it. For development, run `npm ci` in `vscode/` before packaging.
@@ -165,12 +167,13 @@ cp ~/.local/parser/zeru.so ~/.config/helix/runtime/grammars/
 cp ~/zeru-editors/queries/zeru/highlights.scm ~/.config/helix/runtime/queries/zeru/
 ```
 
-## Building release archives
+## Building the archives
 
 Run `./package.sh` from Linux with Zig, Node, Tree-sitter CLI 0.26.9 and
 Rust's x86_64 and aarch64 targets for Linux musl and Apple Darwin. The script
 generates the structural grammar, runs its corpus and writes the four
-archives to `dist/` and their checksums to `release.txt`. The grammar
+archives to `dist/` and their checksums to `dist/SHA256SUMS`, as the nightly
+workflow does on each push to main. The grammar
 identifies declarations, statements and delimiters for editing. The LSP
 and compiler handle expression validation.
 

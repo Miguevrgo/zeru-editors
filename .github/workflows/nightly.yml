@@ -1,0 +1,48 @@
+name: Nightly
+
+# Each main commit whose tests pass replaces the `nightly` prerelease, which
+# the Neovim plugin and install.sh download.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl,x86_64-apple-darwin,aarch64-apple-darwin
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Install Tree-sitter CLI and the Zeru compiler the tests use
+        run: |
+          npm install -g tree-sitter-cli@0.26.9
+          curl -fsSL https://raw.githubusercontent.com/Miguevrgo/Zeru/main/install.sh | bash -s -- --nightly
+          echo "$HOME/.zeru/bin" >> "$GITHUB_PATH"
+      - run: cargo test --manifest-path server/Cargo.toml --locked
+      - run: ./package.sh
+      - run: cd vscode && npm ci && npx --yes @vscode/vsce package -o ../dist/zeru.vsix
+
+      - name: Update the nightly release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          notes="Built from $GITHUB_SHA, the latest main commit whose tests passed."
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release upload nightly dist/*.tar.gz dist/SHA256SUMS dist/zeru.vsix --clobber
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release edit nightly --title "Nightly" --notes "$notes"
+          else
+            gh release create nightly dist/*.tar.gz dist/SHA256SUMS dist/zeru.vsix --prerelease --target "$GITHUB_SHA" --title "Nightly" --notes "$notes"
+          fi

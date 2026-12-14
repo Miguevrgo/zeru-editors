@@ -1,6 +1,5 @@
 local root = vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h:h")
-local version = vim.fn.readfile(root .. "/release.txt", "", 1)[1]
-local prefix = vim.fn.stdpath("data") .. "/zeru/" .. version
+local prefix = vim.fn.stdpath("data") .. "/zeru"
 local binary = prefix .. "/bin/zeru-lsp"
 local parser = prefix .. "/parser/zeru.so"
 local M = {}
@@ -25,20 +24,27 @@ local function enable()
   end
 end
 
+-- Starts with what is installed, and on the first Zeru buffer fetches the
+-- nightly when it changed: used at once on a first install, after a restart
+-- on an update.
 function M.setup()
-  if vim.g.zeru_auto_install == false or (vim.fn.executable(binary) == 1 and vim.uv.fs_stat(parser)) then
+  local ready = vim.fn.executable(binary) == 1 and vim.uv.fs_stat(parser) ~= nil
+  if ready or vim.g.zeru_auto_install == false then
     enable()
-    return
   end
+  if vim.g.zeru_auto_install == false then return end
   vim.api.nvim_create_autocmd("FileType", {
     pattern = "zeru",
     once = true,
     callback = function()
       vim.system({ "sh", root .. "/install.sh", prefix }, { text = true }, vim.schedule_wrap(function(result)
         if result.code ~= 0 then
-          vim.notify("Zeru install failed: " .. result.stderr, vim.log.levels.WARN)
+          if not ready then vim.notify("Zeru install failed: " .. result.stderr, vim.log.levels.WARN) end
+        elseif not ready then
+          enable()
+        elseif result.stdout:find("updated") then
+          vim.notify("Zeru: a new nightly is installed, restart Neovim to use it")
         end
-        enable()
       end))
     end,
   })
