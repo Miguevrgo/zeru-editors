@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use crate::lexer::{PRIMITIVES, Span, lex};
+use crate::lexer::{Kind, PRIMITIVES, Span, lex};
 use crate::parser::{Chain, Hint, ItemKind, LocalKind, Module, Op, UseKind, parse};
 
 #[derive(Clone)]
@@ -24,6 +24,7 @@ impl Source {
     }
 }
 
+#[derive(Clone)]
 pub struct File {
     pub path: PathBuf,
     pub text: Rc<str>,
@@ -32,6 +33,7 @@ pub struct File {
     pub imports: Vec<Option<usize>>,
 }
 
+#[derive(Clone)]
 pub struct Program {
     pub files: Vec<File>,
     paths: HashMap<PathBuf, usize>,
@@ -75,20 +77,25 @@ fn builtin(ty: &str) -> Option<(&'static str, Vec<&str>)> {
     if let Some(inner) = ty.strip_prefix('[').and_then(|ty| ty.strip_suffix(']')) {
         return Some(("Slice", vec![inner]));
     }
-    if let ("Array", args) = generic(ty)
-        && let Some(&elem) = args.first()
-    {
-        return Some(("Slice", vec![elem]));
-    }
     if INTEGERS.contains(&ty) {
         return Some(("Int", vec![ty]));
     }
-    (ty == "str").then(|| ("Str", Vec::new()))
+    match generic(ty) {
+        ("Array", args) if !args.is_empty() => Some(("Slice", vec![args[0]])),
+        ("Vec", args) if args == ["u8"] => Some(("String", args)),
+        ("String", _) => Some(("String", vec!["u8"])),
+        ("str", _) => Some(("Str", vec!["u8"])),
+        _ => None,
+    }
+}
+
+pub fn type_args(ty: &str) -> Vec<&str> {
+    builtin(ty).map_or_else(|| generic(strip(ty)).1, |b| b.1)
 }
 
 /// `ty` with each type parameter in `params` replaced by its argument, a
 /// reference in parentheses where a `?` or `!` follows, as `(&T)?`.
-fn substitute(ty: &str, params: &[String], args: &[&str]) -> String {
+pub fn substitute(ty: &str, params: &[String], args: &[&str]) -> String {
     let mut found = String::new();
     let mut last = 0;
     for token in lex(ty) {
@@ -244,6 +251,15 @@ impl Program {
         Some(Def::Item(file, *wanted.or(named.first())?))
     }
 
+    pub fn sequence_base(&self, owner: usize) -> Option<usize> {
+        let base = match self.files[BUILTINS].module.items[owner].name.as_str() {
+            "String" => "Vec",
+            "Str" => "Slice",
+            _ => return None,
+        };
+        self.top_item(BUILTINS, base)
+    }
+
     /// The innermost scope of `file` around `offset`.
     pub fn scope_at(&self, file: usize, offset: usize) -> Option<usize> {
         let scopes = &self.files[file].module.scopes;
@@ -348,7 +364,12 @@ impl Program {
                     .starts_with('(');
                 match self.type_of_in(file, object, depth + 1)? {
                     Ty::Value(f, ty) => match self.named_type(f, &ty) {
-                        Some((f, owner)) => self.member(f, owner, name, called),
+                        Some((f, owner)) => self.member(f, owner, name, called).or_else(|| {
+                            if f != BUILTINS {
+                                return None;
+                            }
+                            self.member(f, self.sequence_base(owner)?, name, called)
+                        }),
                         None => self
                             .bounds(file, &ty, used.span.start)
                             .into_iter()
@@ -820,15 +841,29 @@ impl Program {
         }
     }
 
-    /// A member's written type `ty`, with the type parameters of its struct
-    /// replaced by the arguments the receiver's written type gives them.
+    pub fn specialize(
+        &self,
+        file: usize,
+        used: usize,
+        f: usize,
+        member: usize,
+        text: &str,
+    ) -> String {
+        if let UseKind::Member { object, .. } = &self.files[file].module.uses[used].kind
+            && let Ty::Value(_, ty) = self.on_receiver(f, member, text, self.type_of(file, object))
+        {
+            return ty;
+        }
+        text.to_owned()
+    }
+
     fn on_receiver(&self, file: usize, member: usize, ty: &str, receiver: Option<Ty>) -> Ty {
         let items = &self.files[file].module.items;
         let params = items[member]
             .owner
             .map_or(&[][..], |owner| &items[owner].type_params);
         if let Some(Ty::Value(f, receiver)) = receiver {
-            let args = builtin(&receiver).map_or_else(|| generic(strip(&receiver)).1, |b| b.1);
+            let args = type_args(&receiver);
             let substituted = substitute(ty, params, &args);
             if substituted != ty {
                 return Ty::Value(f, substituted);
@@ -945,6 +980,79 @@ impl Program {
             Def::Item(f, at) => (f, self.files[f].module.items[at].name_span),
             Def::Module(f) => (f, Span::default()),
         }
+    }
+
+    /// Reparse only edited files. A rename keeps declaration indices stable,
+    /// so comparing bindings also catches uses captured by the new name.
+    pub fn rename(&self, def: Def, name: &str) -> Option<Vec<(usize, Span)>> {
+        let tokens = lex(name);
+        let [token] = tokens.as_slice() else {
+            return None;
+        };
+        if token.kind != Kind::Ident
+            || token.span.end - token.span.start != name.len()
+            || name == "_"
+            || PRIMITIVES.contains(&name)
+        {
+            return None;
+        }
+        match def {
+            Def::Item(f, i) => {
+                let items = &self.files[f].module.items;
+                if items.iter().enumerate().any(|(j, item)| {
+                    i != j
+                        && item.owner == items[i].owner
+                        && item.name == name
+                        && item.has_self == items[i].has_self
+                }) {
+                    return None;
+                }
+            }
+            Def::Local(f, i) => {
+                let locals = &self.files[f].module.locals;
+                let local = &locals[i];
+                if local.kind != LocalKind::Var
+                    && locals.iter().enumerate().any(|(j, other)| {
+                        i != j
+                            && other.scope == local.scope
+                            && other.kind == local.kind
+                            && other.name == name
+                    })
+                {
+                    return None;
+                }
+            }
+            Def::Module(_) => return None,
+        }
+        let mut edits = self.occurrences(def);
+        edits.sort_unstable_by_key(|(f, span)| (*f, span.start));
+        edits.dedup();
+        let mut next = self.clone();
+        for group in edits.chunk_by(|a, b| a.0 == b.0) {
+            let file = &mut next.files[group[0].0];
+            let mut text = file.text.to_string();
+            for (_, span) in group.iter().rev() {
+                text.replace_range(span.start..span.end, name);
+            }
+            let updated = Source::new(&text);
+            if updated.module.errors.len() > file.module.errors.len()
+                || updated.module.items.len() != file.module.items.len()
+                || updated.module.locals.len() != file.module.locals.len()
+                || updated.module.uses.len() != file.module.uses.len()
+            {
+                return None;
+            }
+            file.text = updated.text;
+            file.module = updated.module;
+        }
+        for (f, file) in next.files.iter().enumerate().filter(|(_, file)| !file.std) {
+            for (at, used) in file.module.uses.iter().enumerate() {
+                if next.text(f, used.span) == name && self.resolve(f, at) != next.resolve(f, at) {
+                    return None;
+                }
+            }
+        }
+        Some(edits)
     }
 
     /// Every name in the program that refers to `def`, its declaration first.
@@ -1263,7 +1371,7 @@ pub fn part(ty: &str, at: usize) -> Option<String> {
 
 /// The type of an element of a `Vec`, an array, a slice, a `str`, or what
 /// `for` gives over a `HashMap` or a `HashSet`.
-fn element(ty: &str) -> Option<String> {
+pub fn element(ty: &str) -> Option<String> {
     let ty = strip(ty);
     if let Some(inner) = ty.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
         return Some(inner.to_string());

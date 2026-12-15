@@ -12,7 +12,7 @@ use lsp_types::{
 use crate::Lines;
 use crate::lexer::{KEYWORDS, Kind, PRIMITIVES};
 use crate::parser::{Item, ItemKind, LocalKind, UseKind};
-use crate::program::{BUILTINS, Def, Program, Ty, generic, part};
+use crate::program::{BUILTINS, Def, Program, Ty, element, generic, part, substitute, type_args};
 
 pub fn completion(
     program: &Program,
@@ -62,8 +62,20 @@ pub fn completion(
                 })
                 .into(),
             None => object
-                .and_then(|object| program.type_of(file, object))
-                .map(|ty| members(program, file, ty, start))
+                .and_then(|object| {
+                    let ty = program.type_of(file, object)?;
+                    let constant = object.ops.is_empty()
+                        && object.at.is_some_and(|at| match program.resolve(file, at) {
+                            Some(Def::Local(f, i)) => {
+                                program.files[f].module.locals[i].decl.starts_with("const ")
+                            }
+                            Some(Def::Item(f, i)) => {
+                                program.files[f].module.items[i].kind == ItemKind::Const
+                            }
+                            _ => false,
+                        });
+                    Some(members(program, file, ty, start, constant))
+                })
                 .unwrap_or_default(),
         }
     } else if in_type {
@@ -271,7 +283,17 @@ fn items_of(
 /// struct is, a method of another module only when public, and never `drop`,
 /// which runs by itself; on a type parameter, the methods of the traits that
 /// bound it at `offset`.
-fn members(program: &Program, file: usize, ty: Ty, offset: usize) -> Vec<CompletionItem> {
+fn members(
+    program: &Program,
+    file: usize,
+    ty: Ty,
+    offset: usize,
+    constant: bool,
+) -> Vec<CompletionItem> {
+    let written = match &ty {
+        Ty::Value(_, ty) => ty.as_str(),
+        _ => "",
+    };
     let (f, owner, on_value, shared) = match ty {
         Ty::Static(f, owner) => (f, owner, false, false),
         Ty::Value(_, ty) if !program.bounds(file, &ty, offset).is_empty() => {
@@ -282,28 +304,77 @@ fn members(program: &Program, file: usize, ty: Ty, offset: usize) -> Vec<Complet
                 })
                 .collect();
         }
-        Ty::Value(f, ty) => match program.struct_of(f, &ty) {
+        Ty::Value(f, ref ty) => match program.struct_of(f, ty) {
             Some((f, owner)) => {
                 let written = ty.trim_start_matches(|c: char| c == '(' || c.is_whitespace());
                 (
                     f,
                     owner,
                     true,
-                    written.starts_with('&') && !written.starts_with("&var "),
+                    (constant || written.starts_with('&') || written == "str")
+                        && !written.starts_with("&var "),
                 )
             }
-            None => return parts(&ty),
+            None => return parts(ty),
         },
     };
     let visible = |member: &Item| member.is_pub || f == file || f == BUILTINS;
     let callable = |member: &Item| {
         visible(member) && member.name != "drop" && !(shared && member.decl.contains("(var self"))
     };
-    let mut found = items_of(program, f, Some(owner), 1, |member| match on_value {
-        true => member.kind == ItemKind::Field || member.has_self && callable(member),
-        false => member.kind == ItemKind::Method && !member.has_self && callable(member),
-    });
     let name = &program.files[f].module.items[owner].name;
+    let elem = element(written);
+    let keep = |member: &Item| {
+        if !on_value {
+            return member.kind == ItemKind::Method && !member.has_self && callable(member);
+        }
+        if f == BUILTINS
+            && let Some(elem) = elem.as_deref()
+        {
+            match member.name.as_str() {
+                "join" if elem != "str" && elem != "T" => return false,
+                "sum" | "product" if matches!(elem, "str" | "String" | "bool") => return false,
+                _ => {}
+            }
+        }
+        member.kind == ItemKind::Field || member.has_self && callable(member)
+    };
+    let base = (on_value && f == BUILTINS)
+        .then(|| program.sequence_base(owner))
+        .flatten();
+    let args = type_args(written);
+    let mut found = Vec::new();
+    let mut seen = HashSet::new();
+    for parent in std::iter::once(owner).chain(base) {
+        let params = &program.files[f].module.items[parent].type_params;
+        for at in program.children(f, parent) {
+            let member = &program.files[f].module.items[at];
+            if !keep(member) || (base.is_some() && !seen.insert(&member.name)) {
+                continue;
+            }
+            let group = if program.files[f].std && member.kind == ItemKind::Field {
+                9
+            } else {
+                1
+            };
+            let mut item = declared(program, Def::Item(f, at), group);
+            if !params.is_empty() && !args.is_empty() {
+                let apply = |s: &mut String| *s = substitute(s, params, &args);
+                if let Some(signature) = &mut item.detail {
+                    apply(signature);
+                }
+                if let Some(details) = &mut item.label_details {
+                    for value in [&mut details.detail, &mut details.description]
+                        .into_iter()
+                        .flatten()
+                    {
+                        apply(value);
+                    }
+                }
+            }
+            found.push(item);
+        }
+    }
     if on_value && f != BUILTINS && program.copies(f, owner, 0) {
         found.push(CompletionItem {
             detail: Some(format!("fn copy(self) {name}")),
@@ -518,7 +589,7 @@ fn expected_type(program: &Program, file: usize, start: usize) -> Option<String>
             if item.kind == ItemKind::Variant {
                 Some(param.clone())
             } else {
-                Some(param.split_once(':')?.1.trim().to_owned())
+                Some(program.specialize(file, callee, f, at, param.split_once(':')?.1.trim()))
             }
         }
         _ => None,
@@ -555,7 +626,8 @@ fn call_at(program: &Program, file: usize, offset: usize) -> Option<(usize, u32)
 
 pub fn signature_help(program: &Program, file: usize, offset: usize) -> Option<SignatureHelp> {
     let (used, commas) = call_at(program, file, offset)?;
-    let (label, params, docs) = match program.resolve(file, used)? {
+    let def = program.resolve(file, used)?;
+    let (label, params, docs) = match def {
         Def::Item(f, at) => {
             let items = &program.files[f].module.items;
             let function = &items[at];
@@ -566,7 +638,12 @@ pub fn signature_help(program: &Program, file: usize, offset: usize) -> Option<S
                 }
                 _ => return None,
             };
-            (label, function.params.clone(), function.docs.clone())
+            let specialize = |text: &str| program.specialize(file, used, f, at, text);
+            (
+                specialize(&label),
+                function.params.iter().map(|p| specialize(p)).collect(),
+                function.docs.clone(),
+            )
         }
         Def::Local(f, at) => closure_signature(program, f, at)?,
         Def::Module(_) => return None,
@@ -579,13 +656,23 @@ pub fn signature_help(program: &Program, file: usize, offset: usize) -> Option<S
         kind: MarkupKind::Markdown,
         value: docs,
     }));
+    let mut signatures = vec![SignatureInformation {
+        label,
+        documentation: docs,
+        parameters: Some(parameters.collect()),
+        active_parameter: None,
+    }];
+    if let Def::Item(BUILTINS, i) = def
+        && program.files[BUILTINS].module.items[i].name == "split"
+    {
+        signatures.push(SignatureInformation {
+            label: "fn split(self) Vec<str>".to_owned(),
+            parameters: Some(Vec::new()),
+            ..signatures[0].clone()
+        });
+    }
     Some(SignatureHelp {
-        signatures: vec![SignatureInformation {
-            label,
-            documentation: docs,
-            parameters: Some(parameters.collect()),
-            active_parameter: None,
-        }],
+        signatures,
         active_signature: Some(0),
         active_parameter: Some(commas),
     })
@@ -673,6 +760,76 @@ fn main() {
     }
 
     #[test]
+    fn receiver_guides_completion_and_signatures() {
+        let source = "fn f(a: str, z: u64) { var v: Vec<u64> = Vec.new(); v.push(z); }";
+        let (p, f) = load(source);
+        let at = source.find("push(").unwrap() + 5;
+        let help = signature_help(&p, f, at).unwrap();
+        assert!(help.signatures[0].label.contains("value: u64"));
+        assert_eq!(expected_type(&p, f, at).as_deref(), Some("u64"));
+        let source = "fn f(v: Vec<u8>) { v.split(); }";
+        let (p, f) = load(source);
+        let help = signature_help(&p, f, source.find("split(").unwrap() + 6).unwrap();
+        assert_eq!(help.signatures.len(), 2);
+        let items = complete(source, "v.");
+        let detail = |name| {
+            items
+                .iter()
+                .find(|i| i.label == name)
+                .unwrap()
+                .detail
+                .as_deref()
+                .unwrap()
+        };
+        assert!(detail("parse").contains("parse<T>"));
+        assert!(detail("contains").contains("t: str"));
+        assert!(detail("binary_search").contains("value: u8"));
+        for (binding, yes, no) in [
+            ("const v = [1,2]", "binary_search", "sort"),
+            ("var v: Vec<u8> = Vec.new()", "trim", "join"),
+            ("var v = Vec[1]", "product", "join"),
+            ("var v: Vec<str> = Vec.new()", "join", "sum"),
+            ("const v = \"a\"", "product", "push"),
+            ("var v = String.new()", "sort_by", "join"),
+        ] {
+            let items = complete(&format!("fn main() {{ {binding}; v. }}"), "v.");
+            assert!(items.iter().any(|i| i.label == yes), "{binding} {yes}");
+            assert!(items.iter().all(|i| i.label != no), "{binding} {no}");
+        }
+    }
+
+    #[test]
+    fn rename_preserves_bindings() {
+        let source = "fn f() { const first = 2; const second = 3; println(first, second); }";
+        let (p, f) = load(source);
+        let (_, first) = p.at(f, source.find("first").unwrap()).unwrap();
+        for name in ["second", "fn", "total-count", "_", " first", "i32"] {
+            assert!(p.rename(first, name).is_none());
+        }
+        assert_eq!(p.rename(first, "value").unwrap().len(), 2);
+        let (p, f) = load("fn f(x: i32) { if true { const y = 2; println(y); } println(x); }");
+        assert!(p.rename(Def::Local(f, 0), "y").is_some());
+    }
+
+    #[test]
+    fn annotation_removal_keeps_context_dependent_types() {
+        for (decl, count) in [
+            ("bool = true", 1),
+            ("str = \"ok\"", 1),
+            ("u64 = 10", 0),
+            ("bool = true && false", 0),
+        ] {
+            let source = format!("fn main() {{ const value: {decl}; }}");
+            let (p, f) = load(&source);
+            let pos = Lines::new(&source).position(source.find("value").unwrap());
+            assert_eq!(
+                crate::actions::refactors(&p, f, Range::new(pos, pos)).len(),
+                count
+            );
+        }
+    }
+
+    #[test]
     fn expected_types_rank_compatible_names_first() {
         for context in ["const result: str = ", "return ", "show(1, ", "answer = "] {
             let source = format!(
@@ -715,9 +872,12 @@ fn main() {
         let found = completion(&program, main, at("v."), true);
         let push = found.iter().find(|item| item.label == "push").unwrap();
         assert_eq!(push.kind, Some(CompletionItemKind::METHOD));
-        assert_eq!(push.detail.as_deref(), Some("fn push(var self, value: T)"));
+        assert_eq!(
+            push.detail.as_deref(),
+            Some("fn push(var self, value: i32)")
+        );
         let details = push.label_details.as_ref().unwrap();
-        assert_eq!(details.detail.as_deref(), Some("(value: T)"));
+        assert_eq!(details.detail.as_deref(), Some("(value: i32)"));
         assert_eq!(push.insert_text.as_deref(), Some("push(${1:value})"));
         assert_eq!(push.insert_text_format, Some(InsertTextFormat::SNIPPET));
         let Some(Documentation::MarkupContent(docs)) = &push.documentation else {

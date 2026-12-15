@@ -514,3 +514,55 @@ fn answers_and_checks_without_blocking() {
         "{actions}"
     );
 }
+
+#[test]
+fn builtin_examples() {
+    let dir = std::env::temp_dir().join(format!("zeru-builtins-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let zeru = std::env::var("ZERU_PATH").unwrap_or_else(|_| "zeru".into());
+    let mut lines = include_str!("../src/builtins.zr").lines().enumerate();
+    let mut count = 0;
+    while let Some((at, line)) = lines.next() {
+        if line.trim() != "// ```zeru" {
+            continue;
+        }
+        let mut code = String::new();
+        for (_, line) in lines.by_ref() {
+            let text = line.trim_start().strip_prefix("//").unwrap().trim_start();
+            if text == "```" {
+                break;
+            }
+            code.push_str(text);
+            code.push('\n');
+        }
+        if !code.contains("fn main(") {
+            code = format!("fn main() {{\n{code}}}\n");
+        }
+        std::fs::write(dir.join("doc.zr"), &code).unwrap();
+        let run = Command::new(&zeru)
+            .args(["run", "doc.zr"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&run.stdout);
+        let err = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            run.status.success() && !err.contains("Warning:"),
+            "builtins.zr:{}\n{err}",
+            at + 1
+        );
+        for expected in code
+            .lines()
+            .filter_map(|s| s.split_once("); // ").map(|(_, v)| v))
+        {
+            assert!(
+                out.contains(expected) || err.contains(expected),
+                "builtins.zr:{} expected {expected:?}, got {out:?} {err:?}",
+                at + 1
+            );
+        }
+        count += 1;
+    }
+    assert!(count > 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}

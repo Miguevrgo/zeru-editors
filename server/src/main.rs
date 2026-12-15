@@ -409,7 +409,7 @@ impl Server {
             return None;
         }
         let mut changes: HashMap<Uri, Vec<TextEdit>> = HashMap::new();
-        for (file, span) in program.occurrences(def) {
+        for (file, span) in program.rename(def, &name)? {
             let found = location(&program, file, span);
             changes
                 .entry(found.uri)

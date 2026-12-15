@@ -7,9 +7,11 @@ pub fn refactors(program: &Program, file: usize, range: Range) -> Vec<CodeAction
     let source = &program.files[file];
     let lines = Lines::new(&source.text);
     let offset = lines.offset(range.start);
-    let insert = |title: String, at, new_text| {
-        let pos = lines.position(at);
-        let edit = TextEdit::new(Range::new(pos, pos), new_text);
+    let rewrite = |title: String, start, end, new_text| {
+        let edit = TextEdit::new(
+            Range::new(lines.position(start), lines.position(end)),
+            new_text,
+        );
         CodeAction {
             title,
             kind: Some(CodeActionKind::REFACTOR_REWRITE),
@@ -21,13 +23,37 @@ pub fn refactors(program: &Program, file: usize, range: Range) -> Vec<CodeAction
         }
     };
     for (at, local) in source.module.locals.iter().enumerate() {
-        if local.kind == LocalKind::Var
-            && local.span.touches(offset)
-            && matches!(local.hint, Some(Hint::Value(_)))
+        if local.kind != LocalKind::Var || !local.span.touches(offset) {
+            continue;
+        }
+        if let Some(Hint::Written(ty)) = &local.hint {
+            let start = local.span.end;
+            let Some(rest) = source.text.get(start..local.from) else {
+                continue;
+            };
+            let tokens = crate::lexer::lex(rest);
+            if let [colon, annotation, eq, value, end] = tokens.as_slice()
+                && &rest[colon.span.start..colon.span.end] == ":"
+                && &rest[eq.span.start..eq.span.end] == "="
+                && &rest[end.span.start..end.span.end] == ";"
+                && ((ty == "str" && value.kind == crate::lexer::Kind::Str)
+                    || (ty == "bool"
+                        && matches!(&rest[value.span.start..value.span.end], "true" | "false")))
+            {
+                return vec![rewrite(
+                    "Remove redundant type annotation".into(),
+                    start,
+                    start + annotation.span.end,
+                    String::new(),
+                )];
+            }
+        }
+        if matches!(local.hint, Some(Hint::Value(_)))
             && let Some(ty) = program.shown_local(file, at)
         {
-            return vec![insert(
+            return vec![rewrite(
                 format!("Add type annotation: {ty}"),
+                local.span.end,
                 local.span.end,
                 format!(": {ty}"),
             )];
@@ -78,7 +104,7 @@ pub fn refactors(program: &Program, file: usize, range: Range) -> Vec<CodeAction
         let method = format!(
             "{comma}\n    {public}fn new({parameters}) {name} {{\n        return {name} {{ {values} }};\n    }}\n"
         );
-        return vec![insert(format!("Generate {name}.new"), pos, method)];
+        return vec![rewrite(format!("Generate {name}.new"), pos, pos, method)];
     }
     Vec::new()
 }
